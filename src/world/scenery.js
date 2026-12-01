@@ -278,7 +278,7 @@ export class Scenery {
       this.flags.push({
         ...def, index: i, y, team: base, baseTeam: base, group: g,
         banner, ring, bannerMat, ringMat: ring.material,
-        radius: 10, progress: base === 'eagle' ? 100 : base === 'raven' ? -100 : 0,
+        radius: 14, progress: base === 'eagle' ? 100 : base === 'raven' ? -100 : 0,
       });
       this.flagMeshes.push(banner);
     });
