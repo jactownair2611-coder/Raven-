@@ -92,6 +92,44 @@ main gun and a secondary, and run `updateAA()` against aircraft. Both teams boar
 jets through `VehicleManager.seedCrews()` and `maintainCrews()` so respawned hulls get a crew
 without losing infantry that is already in contact.
 
+## Oceans, ports and decks
+
+`world/terrain.js` adds an ocean rim after the base heightfield: everything past a per-map
+radius is pulled down to `oceanDepth` below `waterY`, and the island/atoll presets also drop
+the outer shelf. `world/maps.js` publishes that as `ocean` and `oceanDepth` per map.
+`Scenery.buildPorts()` marches seaward from each team base in a fan of headings, finds the
+shoreline, and lays a quay, seawall, two piers, gantry cranes, warehouses, containers, fuel
+tanks and a lighthouse. Quays and piers register rectangular platforms.
+
+`Game.platformY(x, z)` is the single query used by the player, bots, planes and the spawn
+system for walkable surfaces: static platform rects plus each capital ship's deck rect,
+transformed into the hull's local frame so a turning carrier still carries its deck with it.
+The player treats a platform more than 0.4 m above terrain as `onDeck`, which zeroes the slope
+limit and disables wading, so walking the flight deck works like walking a floor.
+
+`VehicleManager.addDeckJets()` parks four carried jets on the flight deck. A carried jet
+follows the carrier rigidly (`followCarrier()`); occupying its driver seat calls
+`releaseFromDeck()`, and `updatePlane()` then runs a short catapult roll that ends with
+`airborne` and at least 58 m/s when the nose leaves the deck. `Game.carrierSpawn(team)` returns
+a point near the stern for spawn selection and for `spawnPointFor()`, which sends part of each
+wave onto the deck and seats those soldiers directly in a free jet.
+
+## Flight and naval weapons
+
+`updatePlane()` is an energy model: target speed is `52 + throttle * 78`, climbing bleeds
+24 m/s per second of climb rate, speed is clamped to 26–178, bank angle drives yaw with turn
+rate scaled by airspeed, and the velocity vector damps toward the nose over about a third of a
+second. That lag is what produces drift in hard turns instead of rail-like flight. Bot pilots
+run lead pursuit on the nearest hostile aircraft inside 950 m, break when a bandit is inside
+220 m and off-nose, and hold a hard floor 26 m above the sea so they do not fly into it.
+
+Weapon loadouts are per vehicle: tanks have a coaxial machine gun (`fireMG` on the secondary
+turret), jets have a nose cannon plus six homing missiles (`fireMissile`, 2.8 s cooldown, lock
+cone check, `Effects.rocket` with `homing`), helicopters fire rocket pod pairs, submarines fire
+homing torpedoes from the bow tubes, and warships keep main, secondary, CIWS and AA. Capturing
+a flag calls `VehicleManager.spawnForFlag()`: airfields deliver a jet, coastal flags a boat,
+bases armour, anything else a jeep, capped at two vehicles within 70 m.
+
 ## Mods
 
 `core/mods.js` fetches `mods/index.json`, then each listed pack. Maps and weapons are
@@ -108,6 +146,6 @@ Each flag carries `progress` from −100 (Raven) to +100 (Eagle). Contesting sol
 ## Extending it
 
 - New weapon: add an entry to `WEAPONS` in `src/game/weapons.js` and list it in `PRIMARY_CHOICES`, `SECONDARY_CHOICES` or `GEAR_CHOICES`.
-- New map: append a definition to `MAPS` in `src/world/maps.js` with terrain, palette, flora, lighting and seven flags.
+- New map: append a definition to `MAPS` in `src/world/maps.js` with terrain, palette, flora, lighting, `ocean`/`oceanDepth` and flags.
 - New vehicle: add a builder and handling branch in `src/game/vehicles.js`.
 - New game mode: extend `Match` with a mode branch in `start()` and `update()`.

@@ -21,18 +21,25 @@
 - [x] Team commander AI for both armies: four squads, attack/defend/regroup orders, rally points
 - [x] Jet aircraft with bot pilots, cannon runs, bombs and parachute bail-out
 - [x] Aircraft carrier, cruiser and frigate with main guns, CIWS, AA fire and bot crews
+- [x] Submarines with dive depth, periscope runs and homing torpedoes
+- [x] Open-ocean map rims with a working port, quays, piers, cranes and hulls at each team base
+- [x] Carrier deck operations: walk the flight deck, board a parked jet and launch off the bow
+- [x] Bot pilots that intercept, lead their targets and launch from the carrier deck
+- [x] Air-to-air missiles, helicopter rocket pods, tank coaxial guns and warship secondaries
+- [x] Checkpoint vehicle spawns for the team that captures a flag
+- [x] Spawn choice: front line or aircraft carrier
 
 ## Next
 
-- [ ] Submarines and torpedo runs
-- [ ] Player-controlled carrier air wing rearm and repair deck
+- [ ] Carrier rearm and repair deck for returning aircraft
 - [ ] Full ragdoll death physics on top of the skinned rig
 - [ ] Building damage states and collapsing structures
-- [ ] Transport helicopter with door gunners and troop seating
+- [ ] Transport helicopter with door gunners and troop seating (armed scouts are in)
 - [x] Boats and amphibious assault on Island Assault
 - [x] Fixed-wing aircraft with cannon strafing runs, bombs and bot pilots
 - [x] Capital ships: aircraft carriers, cruisers and frigates with deck guns, CIWS and AA
 - [x] Naval task groups spawned on water with room to manoeuvre and fight
+- [ ] Larger combined-arms maps with destructible ports
 - [ ] Weapon attachments (optics, grips, suppressors) that change stats
 - [ ] Killcam and spectator camera
 - [ ] Save and resume a campaign of linked battles

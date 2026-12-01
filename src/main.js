@@ -106,6 +106,7 @@ class Game {
     if (this.terrain.water) this.scene.add(this.terrain.water);
     this.scene.add(this.terrain.backdrop);
 
+    this.platforms = [];
     this.world = new Scenery(this, this.terrain);
     this.scene.add(this.world.build());
     this.nav = new NavGrid(this.terrain);
@@ -129,8 +130,10 @@ class Game {
     this.player = new Player(this);
     this.player.team = 'eagle';
     this.player.setLoadout(config.loadout);
-    const spawn = this.match.spawnPointFor('eagle');
+    const spawn = (config.spawn === 'carrier' && this.carrierSpawn('eagle')) || this.match.spawnPointFor('eagle');
     this.player.spawn(spawn);
+    // Deck spawns start standing on the flight deck, not falling past it.
+    this.player.pos.y = Math.max(this.player.pos.y, this.platformY(this.player.pos.x, this.player.pos.z) + 0.1);
 
     this.hud.reset();
     this.hud.show();
@@ -198,6 +201,8 @@ class Game {
   update(dt) {
     this.time += dt;
     const p = this.player;
+    // A match can be torn down between frames while the menu fades back in.
+    if (!this.terrain || !this.world) return;
 
     p.update(dt);
 
@@ -317,6 +322,42 @@ class Game {
         this.damageVehicle(v, damage * (1 - d / (radius + v.radius)) * 1.2, team, owner);
       }
     }
+  }
+
+  // Deck height at a point: carrier flight decks, cruiser/frigate decks and
+  // harbour piers are all walkable, so troops can fight across them.
+  platformY(x, z) {
+    let best = -Infinity;
+    for (const p of this.platforms) {
+      const dx = x - p.x, dz = z - p.z;
+      const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+      const lx = dx * c - dz * s, lz = dx * s + dz * c;
+      if (Math.abs(lx) <= p.hw && Math.abs(lz) <= p.hd) best = Math.max(best, p.y);
+    }
+    for (const v of this.vehicles) {
+      if (!v.alive || !v.platform) continue;
+      const dx = x - v.pos.x, dz = z - v.pos.z;
+      const c = Math.cos(v.yaw), s = Math.sin(v.yaw);
+      const lx = dx * c - dz * s, lz = dx * s + dz * c;
+      if (Math.abs(lx) <= v.platform.hw && Math.abs(lz) <= v.platform.hd) {
+        best = Math.max(best, v.pos.y + v.platform.y);
+      }
+    }
+    return best;
+  }
+
+  carrierOf(team) {
+    return this.vehicles.find((v) => v.alive && v.type === 'carrier' && v.team === team) || null;
+  }
+
+  // Rear of the flight deck, clear of the island and the parked jets.
+  carrierSpawn(team) {
+    const c = this.carrierOf(team);
+    if (!c) return null;
+    const fwd = new THREE.Vector3(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
+    const p = c.pos.clone().addScaledVector(fwd, -48);
+    p.y = c.pos.y + c.deckY + 0.15;
+    return p;
   }
 
   toggleVehicle() {

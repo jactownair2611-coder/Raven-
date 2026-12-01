@@ -48,8 +48,9 @@ export class Terrain {
     const waterLevel = map.terrain.water || 0;
     for (const p of this.pads) {
       const raw = this.baseHeight(p.x, p.z, true);
-      // Never place a spawn or objective under water.
-      p.y = waterLevel > 0 ? Math.max(raw, waterLevel + 3.2) : raw;
+      // Never place a spawn or objective under water: with the ocean rim every
+      // coastal base would otherwise half-drown in its own harbour.
+      p.y = Math.max(raw, waterLevel + (p.r > 60 ? 5.5 : 3.2));
     }
 
     this.heights = new Float32Array(this.res * this.res);
@@ -96,10 +97,21 @@ export class Terrain {
       h = Math.round(h / 3.4) * 3.4 * 0.55 + h * 0.45;
     }
 
-    // Island falloff into the sea.
-    if (this.map.id === 'island') {
-      h -= smoothstep(0.78, 1.08, d) * 48;
-      h += (fbm(x * 0.02, z * 0.02, 3, s + 5) - 0.5) * 4;
+    // Ocean rim: every map is an island in a much larger sea, with a harbour
+    // inlet cut where the port sits so capital ships have deep water.
+    if (t.ocean > 0) {
+      const depth = t.oceanDepth || 46;
+      const rim = smoothstep(t.ocean, t.ocean + 0.2, d);
+      h -= rim * depth;
+      // Wavy coastline and a shelf so beaches are not perfectly round.
+      h += (fbm(x * 0.015, z * 0.015, 3, s + 5) - 0.5) * 3.4 * rim;
+      if (t.port) {
+        for (const p of t.port) {
+          const pd = Math.hypot(x - p.x, z - p.z);
+          const inlet = smoothstep(120, 20, pd);
+          if (inlet > 0) h -= inlet * (t.oceanDepth || 26) * 0.55;
+        }
+      }
     }
 
     h -= 2.0;

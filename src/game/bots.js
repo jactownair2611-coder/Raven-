@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, rand, shortestAngle, damp, angleTowards } from '../core/math.js';
 import { Soldier } from './soldier.js';
 import { WEAPONS } from './weapons.js';
-import { isShip } from './vehicles.js';
+import { isShip, isAir } from './vehicles.js';
 
 const ROLE_WEAPONS = ['m4', 'ak12', 'hk416', 'scar', 'mp5', 'm60', 'svd'];
 
@@ -80,7 +80,9 @@ export class Bot {
 
   spawnAt(pos) {
     this.pos.copy(pos);
-    this.pos.y = this.game.terrain.height(pos.x, pos.z);
+    this.pos.y = pos.y !== undefined && pos.y > this.game.terrain.height(pos.x, pos.z) + 0.5
+      ? pos.y
+      : this.game.terrain.height(pos.x, pos.z);
     this.hp = this.maxHp;
     this.alive = true;
     this.ammo = this.def.mag;
@@ -167,6 +169,8 @@ export class Bot {
       this.goalT = rand(45, 30);
       this.goal = g.match?.objectiveFor(this) || null;
       this.goalOffset = null;
+      this.patrol = null;
+      this.patrolT = 0;
     }
     this.thinkVehicle(dt);
     this.detourT = Math.max(0, this.detourT - dt);
@@ -188,7 +192,6 @@ export class Bot {
       desiredYaw = Math.atan2(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
       this.memory = { x: t.pos.x, z: t.pos.z, t: 6 + this.skill * 5 };
       this.scanBase = null;
-      this.goalOffset = null;
       this.route = null;
       this.path = null;
 
@@ -271,12 +274,32 @@ export class Bot {
         }
         const d = Math.hypot(dx, dz);
         const arriveAt = this.path ? 1.4 : (this.goal.radius ? this.goal.radius * 0.62 : 4);
+        this.patrolT = (this.patrolT || 0) - dt;
         if (d > arriveAt) {
           desired.set(dx, 0, dz).normalize();
-          moveSpeed = this.suppressed > 0 ? 3.6 : this.skill > 0.85 ? 5.8 : 5.2;
+          if (this.suppressed > 0.25) moveSpeed = 3.6;
+          else if (d > 55) moveSpeed = 6.9;
+          else moveSpeed = this.skill > 0.85 ? 5.8 : 5.2;
+          crouchWant = 0;
           desiredYaw = Math.atan2(dx, dz);
         } else {
-          desiredYaw = this.scanYaw(dt);
+          // Holding ground, but never planted: each bot walks its own short
+          // beat around the objective, checking different arcs.
+          if (!this.patrol || this.patrolT <= 0) {
+            this.patrolT = rand(11, 6);
+            const pa = rand(Math.PI * 2), pr = rand(19, 3);
+            this.patrol = { x: this.goal.x + Math.cos(pa) * pr, z: this.goal.z + Math.sin(pa) * pr };
+          }
+          const pdx = this.patrol.x - this.pos.x, pdz = this.patrol.z - this.pos.z;
+          const pd = Math.hypot(pdx, pdz);
+          if (pd > 2.4) {
+            desired.set(pdx, 0, pdz).normalize();
+            moveSpeed = this.suppressed > 0.4 ? 1.6 : 2.9;
+            desiredYaw = Math.atan2(pdx, pdz);
+            if (this.suppressed > 0.3) crouchWant = 1;
+          } else {
+            desiredYaw = this.scanYaw(dt);
+          }
         }
         // The squad leader waits at the objective for the rest of the squad,
         // but only for a few seconds so a straggler cannot stall the push.
@@ -349,7 +372,8 @@ export class Bot {
       this.crouch = damp(this.crouch, 0, 4, dt);
       if (this.stepPhase === undefined) this.stepPhase = 0;
     } else {
-      this.pos.y = damp(this.pos.y, g.terrain.height(this.pos.x, this.pos.z), 14, dt);
+      const floor = g.platformY ? Math.max(g.terrain.height(this.pos.x, this.pos.z), g.platformY(this.pos.x, this.pos.z)) : g.terrain.height(this.pos.x, this.pos.z);
+      this.pos.y = damp(this.pos.y, floor, 14, dt);
     }
 
     // Keep bots out of each other.
@@ -357,10 +381,11 @@ export class Bot {
       if (o === this || !o.alive) continue;
       const dx = this.pos.x - o.pos.x, dz = this.pos.z - o.pos.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 < 1.4 && d2 > 0.0001) {
+      if (d2 < 11.5 && d2 > 0.0001) {
         const d = Math.sqrt(d2);
-        this.pos.x += (dx / d) * (1.2 - d) * 1.4 * dt;
-        this.pos.z += (dz / d) * (1.2 - d) * 1.4 * dt;
+        const push = (3.4 - d) * 1.7 * dt;
+        this.pos.x += (dx / d) * push;
+        this.pos.z += (dz / d) * push;
       }
     }
 
@@ -404,14 +429,20 @@ export class Bot {
     if (this.pathIdx >= this.path.length) this.path = null;
   }
 
+  // Stable per-bot approach offset. Recomputed only when the objective
+  // changes, so soldiers stop walking in circles.
   pickGoalOffset() {
-    if (this.role === 'support') return { x: rand(4, -4), z: rand(4, -4) };
-    if (this.role === 'flank') {
-      const a = (this.squad / 4) * Math.PI * 2 + Math.PI * 0.5;
-      return { x: Math.cos(a) * 22, z: Math.sin(a) * 22 };
+    const jitter = ((this.index * 37) % 11) / 11 - 0.5;
+    if (this.role === 'support') {
+      const a = jitter * 6.28;
+      return { x: Math.cos(a) * 7, z: Math.sin(a) * 7 };
     }
-    const a = (this.squad / 4) * Math.PI * 2;
-    return { x: Math.cos(a) * 9, z: Math.sin(a) * 9 };
+    if (this.role === 'flank') {
+      const a = (this.squad / 4) * Math.PI * 2 + Math.PI * 0.5 + jitter * 0.5;
+      return { x: Math.cos(a) * 34, z: Math.sin(a) * 34 };
+    }
+    const a = (this.squad / 4) * Math.PI * 2 + jitter * 0.9;
+    return { x: Math.cos(a) * 15, z: Math.sin(a) * 15 };
   }
 
   idealRange() {
@@ -730,15 +761,41 @@ export class Bot {
     else { tx = 0; tz = 0; }
 
     const floor = Math.max(t.height(v.pos.x, v.pos.z), t.waterY > -30 ? t.waterY : -50);
-    const cruise = floor + 55;
+    const cruise = Math.max(floor + 55, t.waterY + 45);
     const dx = tx - v.pos.x, dz = tz - v.pos.z;
     const d = Math.hypot(dx, dz);
     const want = Math.atan2(-dx, -dz);
     const err = shortestAngle(v.yaw, want);
 
+    // Air-to-air first: a hostile jet in the neighbourhood turns a strike sortie
+    // into a dogfight. Lead the target and pull to the merge.
+    let airFoe = null, ad = 950;
+    for (const o of g.vehicles) {
+      if (o === v || !o.alive || o.team === v.team || !isAir(o.type)) continue;
+      const od = o.pos.distanceTo(v.pos);
+      if (od < ad) { ad = od; airFoe = o; }
+    }
+    if (airFoe) {
+      const tof = ad / Math.max(90, v.speed || 90);
+      const afp = Math.cos(airFoe.pitch || 0);
+      const lx = airFoe.pos.x - Math.sin(airFoe.yaw) * (airFoe.speed || 0) * tof * afp;
+      const lz = airFoe.pos.z - Math.cos(airFoe.yaw) * (airFoe.speed || 0) * tof * afp;
+      const ly = airFoe.pos.y + Math.sin(airFoe.pitch || 0) * (airFoe.speed || 0) * tof;
+      const adx = lx - v.pos.x, adz = lz - v.pos.z;
+      const aerr = shortestAngle(v.yaw, Math.atan2(-adx, -adz));
+      ctl.steer = clamp(aerr * 1.9 - v.roll * 0.7, -1, 1);
+      ctl.throttle = 1;
+      ctl.lift = clamp((ly - v.pos.y) * 0.02, -0.7, 0.7);
+      // Break hard if the bandit is close and behind.
+      if (ad < 220 && Math.abs(aerr) > 1.2) ctl.steer = clamp(aerr * 2.4, -1, 1);
+      return ctl;
+    }
+
     ctl.throttle = d > 160 ? 1 : 0.55;
     ctl.steer = clamp(err * 1.5 - v.roll * 0.85, -1, 1);
     ctl.lift = clamp((cruise - v.pos.y) * 0.03, -0.55, 0.6);
+    // Hard floor: never let a bot fly itself into the sea.
+    if (v.pos.y < t.waterY + 26) ctl.lift = 1;
 
     // Pull up over ridgelines and never fly into a mountainside.
     const ax = v.pos.x - Math.sin(v.yaw) * 75;

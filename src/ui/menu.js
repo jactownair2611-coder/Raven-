@@ -99,6 +99,9 @@ export class Menu {
             <div class="opt-row"><label>Sidearm</label><select id="secondarySel"></select></div>
             <div class="opt-row"><label>Gear</label><select id="gearSel"></select></div>
             <div class="loadout-preview" id="loadoutPreview"></div>
+            <div class="opt-row"><label>Spawn</label><select id="spawnSel">
+              <option value="front">Front line</option><option value="carrier">Aircraft carrier</option>
+            </select></div>
             <div class="opt-row"><label>Graphics</label><select id="qualitySel">
               <option value="1">Low</option><option value="2" selected>High</option><option value="3">Ultra</option>
             </select></div>
@@ -276,6 +279,7 @@ export class Menu {
         gear: this.root.querySelector('#gearSel').value,
       },
       className: this.selectedClass,
+      spawn: this.root.querySelector('#spawnSel')?.value || 'front',
     };
     this.lastConfig = config;
     this.hide();

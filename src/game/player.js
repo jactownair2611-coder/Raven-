@@ -273,12 +273,15 @@ export class Player {
 
     const nx = this.pos.x + this.vel.x * dt;
     const nz = this.pos.z + this.vel.z * dt;
-    const gh = g.terrain.height(nx, nz);
-    const slope = g.terrain.slope(nx, nz);
+    const ghTerrain = g.terrain.height(nx, nz);
+    const plat = g.platformY ? g.platformY(nx, nz) : -Infinity;
+    const onDeck = plat > -Infinity && plat > ghTerrain + 0.4;
+    const gh = onDeck ? plat : ghTerrain;
+    const slope = onDeck ? 0 : g.terrain.slope(nx, nz);
     const waterY = g.terrain.waterY;
     const hasWater = waterY > -30;
-    const wading = hasWater && gh < waterY - 0.35;
-    const canStep = gh - this.pos.y < 0.75;
+    const wading = !onDeck && hasWater && ghTerrain < waterY - 0.35;
+    const canStep = gh - this.pos.y < (onDeck ? 1.0 : 0.75);
     const climbingOut = this.swimming && hasWater && gh > waterY - 1.3 && gh - this.pos.y < 2.0;
     if (wading || climbingOut || (canStep && slope < 0.62 && (!hasWater || gh > waterY - 0.4))) {
       this.pos.x = clamp(nx, -g.terrain.half + 8, g.terrain.half - 8);
@@ -294,7 +297,7 @@ export class Player {
     }
 
     // ---- swimming / wading ----
-    const depthHere = hasWater ? waterY - g.terrain.height(this.pos.x, this.pos.z) : 0;
+    const depthHere = hasWater && !onDeck ? waterY - g.terrain.height(this.pos.x, this.pos.z) : 0;
     this.swimming = hasWater && depthHere > 1.15;
     this.wading = hasWater && depthHere > 0.2 && !this.swimming;
     if (this.swimming) {

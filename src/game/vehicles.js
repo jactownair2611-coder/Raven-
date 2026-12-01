@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, damp, rand, lerp } from '../core/math.js';
 
-export const isShip = (t) => t === 'carrier' || t === 'cruiser' || t === 'frigate';
+export const isShip = (t) => t === 'carrier' || t === 'cruiser' || t === 'frigate' || t === 'submarine';
 export const isWater = (t) => t === 'boat' || isShip(t);
 export const isAir = (t) => t === 'plane' || t === 'heli';
 
@@ -32,7 +32,7 @@ export class Vehicle {
     this.vy = 0;
     this.hp = ({
       tank: 900, heli: 420, boat: 300,
-      carrier: 5200, cruiser: 3200, frigate: 2200, plane: 620,
+      carrier: 5200, cruiser: 3200, frigate: 2200, submarine: 1900, plane: 620,
     })[type] ?? 240;
     this.maxHp = this.hp;
     this.alive = true;
@@ -46,7 +46,7 @@ export class Vehicle {
     this.turretPitch = 0;
     this.radius = ({
       tank: 3.4, heli: 3.0, boat: 2.6, plane: 5.5,
-      carrier: 34, cruiser: 16, frigate: 11,
+      carrier: 34, cruiser: 16, frigate: 11, submarine: 13,
     })[type] ?? 2.2;
     this.pitch = 0;
     this.roll = 0;
@@ -55,11 +55,23 @@ export class Vehicle {
     this.aaCd = rand(1.2, 0.2);
     this.bombCd = 0;
     this.crashT = 0;
+    this.carried = null;
+    this.deckSlot = null;
+    this.missiles = type === 'plane' ? 6 : 0;
+    this.missileCd = 0;
+    this.subDepth = 0;
     this.mesh = new THREE.Group();
     this.mesh.rotation.order = 'YXZ';
     game.scene.add(this.mesh);
     this.build();
     this.sync();
+    // Walkable deck outline, used by troops and by aircraft for their floor.
+    this.platform = ({
+      carrier: { hw: 15, hd: 63, y: 8.25 },
+      cruiser: { hw: 7.5, hd: 42, y: 5.82 },
+      frigate: { hw: 5.2, hd: 29, y: 4.65 },
+      submarine: { hw: 3.8, hd: 27, y: 4.4 },
+    })[this.type] || null;
   }
 
   build() {
@@ -98,6 +110,14 @@ export class Vehicle {
       add(turret, new THREE.CylinderGeometry(0.13, 0.15, 5.4, 12), 0x2c3234, 0, 0.2, -3.5, [Math.PI / 2, 0, 0]);
       add(turret, new THREE.CylinderGeometry(0.2, 0.2, 0.7, 12), 0x23282a, 0, 0.2, -6.4, [Math.PI / 2, 0, 0]);
       add(turret, new THREE.BoxGeometry(0.1, 0.34, 0.1), 0x8c949a, 0.6, 0.95, 0.6);
+      // Coaxial machine gun beside the main armament.
+      const coax = new THREE.Group();
+      coax.position.set(0.95, 0.34, 0.7);
+      add(coax, new THREE.BoxGeometry(0.42, 0.34, 0.7), 0x33383b, 0, 0, 0);
+      add(coax, new THREE.CylinderGeometry(0.075, 0.085, 1.9, 8), 0x24292b, 0, 0.05, -1.1, [Math.PI / 2, 0, 0]);
+      add(coax, new THREE.BoxGeometry(0.26, 0.3, 0.36), 0x2a2f31, 0, 0.32, 0.3);
+      turret.add(coax);
+      this.turret2 = coax;
       this.mesh.add(turret);
       this.turret = turret;
       this.muzzleY = 2.2;
@@ -142,6 +162,19 @@ export class Vehicle {
         add(this.mesh, new THREE.BoxGeometry(0.3, 0.12, 0.9), 0x3a4247, x, 1.35, 1.1);
       });
       add(this.mesh, new THREE.BoxGeometry(3.0, 0.16, 1.0), team, 0, 1.2, -1.6);
+      // Stub-wing rocket pods: seven tubes each, aimed with the nose.
+      this.rocketPods = [];
+      for (const x of [-1.75, 1.75]) {
+        const pod = new THREE.Group();
+        pod.position.set(x, 1.15, -1.75);
+        add(pod, new THREE.CylinderGeometry(0.52, 0.52, 1.5, 12), 0x3b4a3f, 0, 0, 0, [Math.PI / 2, 0, 0]);
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * Math.PI * 2;
+          add(pod, new THREE.CylinderGeometry(0.11, 0.11, 0.3, 6), 0x14181a, Math.cos(a) * 0.3, Math.sin(a) * 0.3, -0.8, [Math.PI / 2, 0, 0]);
+        }
+        this.mesh.add(pod);
+        this.rocketPods.push(pod);
+      }
       const rotor = new THREE.Group();
       rotor.position.set(0, 2.95, 0);
       for (let i = 0; i < 4; i++) {
@@ -174,6 +207,18 @@ export class Vehicle {
       add(this.mesh, new THREE.CylinderGeometry(0.09, 0.09, 7.4, 16), 0x2b3438, 4.3, 1.35, 0.9, [0, 0, Math.PI / 2]);
       add(this.mesh, new THREE.CylinderGeometry(0.14, 0.14, 6.4, 10), 0x2b3438, -0.42, 1.15, -5.9, [Math.PI / 2, 0, 0]);
       add(this.mesh, new THREE.CylinderGeometry(0.14, 0.14, 6.4, 10), 0x2b3438, 0.42, 1.15, -5.9, [Math.PI / 2, 0, 0]);
+      // Under-wing rails: four short-range air-to-air missiles and two heavier
+      // pylons, so the jet has a real secondary weapon.
+      this.missileMeshes = [];
+      for (const [x, z, y] of [[-3.1, -0.4, 1.25], [-4.0, -0.2, 1.05], [3.1, -0.4, 1.25], [4.0, -0.2, 1.05], [-2.3, 1.2, 1.05], [2.3, 1.2, 1.05]]) {
+        const m = new THREE.Group();
+        m.position.set(x, y, z);
+        add(m, new THREE.CylinderGeometry(0.14, 0.14, 2.3, 8), 0xd8d6c8, 0, 0, 0, [Math.PI / 2, 0, 0]);
+        add(m, new THREE.ConeGeometry(0.14, 0.5, 8), 0xc9c4ae, 0, 0, -1.35, [-Math.PI / 2, 0, 0]);
+        add(m, new THREE.BoxGeometry(0.66, 0.05, 0.5), 0xb9b49c, 0, 0, 1.1);
+        this.mesh.add(m);
+        this.missileMeshes.push(m);
+      }
       this.muzzleY = 1.2;
       this.barrelLen = 0.9;
     } else if (this.type === 'carrier') {
@@ -189,17 +234,10 @@ export class Vehicle {
       add(this.mesh, new THREE.CylinderGeometry(0.22, 0.3, 12, 8), 0x2a3236, -11, 27, 9);
       add(this.mesh, new THREE.BoxGeometry(0.3, 5, 0.3), 0x2a3236, -11, 25, 18);
       add(this.mesh, new THREE.BoxGeometry(9, 0.5, 1.2), 0x8d999e, -8, 24, 6.4);
-      // Deck aircraft, parked.
-      for (const [px, pz, ry] of [[6, -30, 0.25], [6, -12, 0.25], [-4, 34, -1.2], [-4, 44, -1.2]]) {
-        const jet = new THREE.Group();
-        jet.position.set(px, 8.5, pz);
-        jet.rotation.y = ry;
-        add(jet, new THREE.BoxGeometry(1.1, 0.9, 5.6), 0x4b5a63, 0, 0.6, 0);
-        add(jet, new THREE.BoxGeometry(5.4, 0.16, 1.3), 0x4b5a63, 0, 0.5, 0.2);
-        add(jet, new THREE.BoxGeometry(0.14, 1.0, 1.1), 0x4b5a63, 0, 1.3, 2.0);
-        add(jet, new THREE.BoxGeometry(0.6, 0.5, 0.9), 0x1d2a31, 0, 1.05, -0.9);
-        this.mesh.add(jet);
-      }
+      // Deck edge stripes, catapult tracks and arresting wires.
+      for (const sx of [-8, 8]) add(this.mesh, new THREE.BoxGeometry(0.5, 0.06, 104), 0xb9bcae, sx, 8.28, 2);
+      for (const wz of [-44, -28, 34]) add(this.mesh, new THREE.BoxGeometry(26, 0.07, 0.22), 0x232a2d, 0, 8.28, wz);
+      add(this.mesh, new THREE.BoxGeometry(2.4, 0.1, 58), 0x5a636a, 6.4, 8.3, 2);
       // CIWS mounts.
       const ciws = new THREE.Group();
       ciws.position.set(10, 8.4, 40);
@@ -290,6 +328,43 @@ export class Vehicle {
       this.deckY = 4.9;
       this.radius = 11;
       this.barrelLen = 5.6;
+    } else if (this.type === 'submarine') {
+      // Diesel-electric attack boat: pressure hull, sail, dive planes, deck gun
+      // and four torpedo tubes in the bow.
+      add(this.mesh, new THREE.CylinderGeometry(3.6, 3.6, 52, 16), 0x2b3437, 0, 0.6, 0, [Math.PI / 2, 0, 0]);
+      add(this.mesh, new THREE.SphereGeometry(3.6, 14, 10), 0x2b3437, 0, 0.6, -26).scale.set(1, 1, 0.85);
+      add(this.mesh, new THREE.SphereGeometry(3.6, 14, 10), 0x2b3437, 0, 0.6, 26).scale.set(1, 1, 1.15);
+      add(this.mesh, new THREE.BoxGeometry(4.2, 6.2, 13), 0x333d40, 0, 5.4, 2);
+      add(this.mesh, new THREE.BoxGeometry(3.0, 2.4, 9), 0x2a3336, 0, 9.0, 2);
+      add(this.mesh, new THREE.CylinderGeometry(0.16, 0.22, 4.2, 8), 0x22292b, 0, 11.6, -1.4);
+      add(this.mesh, new THREE.CylinderGeometry(0.1, 0.1, 2.4, 6), 0x22292b, 0, 14.2, -1.4);
+      // Bridge wings and periscope heads.
+      add(this.mesh, new THREE.BoxGeometry(9.5, 0.5, 4.4), 0x2f3a3d, 0, 8.6, 2);
+      add(this.mesh, new THREE.CylinderGeometry(0.28, 0.28, 1.6, 8), 0x1c2325, 1.4, 10.4, -2.2);
+      // Stern planes, rudder and propeller.
+      for (const sx of [-1, 1]) add(this.mesh, new THREE.BoxGeometry(7.2, 0.4, 3.4), 0x2f3a3d, sx * 4.4, 0.6, 23);
+      add(this.mesh, new THREE.BoxGeometry(0.4, 6.4, 3.2), 0x2f3a3d, 0, 0.6, 23);
+      add(this.mesh, new THREE.CylinderGeometry(1.5, 1.5, 0.6, 10), 0x8a7b4a, 0, 0.6, 28, [Math.PI / 2, 0, 0]);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        add(this.mesh, new THREE.BoxGeometry(0.3, 2.2, 1.4), 0x8a7b4a, Math.cos(a) * 0.9, 0.6 + Math.sin(a) * 0.9, 28.4);
+      }
+      // Torpedo tube doors.
+      for (const [tx, ty] of [[-1.6, 2.4], [1.6, 2.4], [-1.6, -1.0], [1.6, -1.0]]) {
+        add(this.mesh, new THREE.CylinderGeometry(0.62, 0.62, 0.3, 10), 0x1a1f21, tx, ty, -28.6, [Math.PI / 2, 0, 0]);
+      }
+      // Deck gun forward of the sail.
+      const gun = new THREE.Group();
+      gun.position.set(0, 3.9, -12);
+      add(gun, new THREE.CylinderGeometry(1.25, 1.5, 0.9, 12), 0x3d474a, 0, 0.4, 0);
+      add(gun, new THREE.BoxGeometry(1.6, 1.0, 2.0), team, 0, 1.0, 0);
+      add(gun, new THREE.CylinderGeometry(0.13, 0.16, 3.6, 10), 0x24292b, 0, 1.0, -2.6, [Math.PI / 2, 0, 0]);
+      this.mesh.add(gun);
+      this.turret = gun;
+      this.muzzleY = 4.6;
+      this.deckY = 3.6;
+      this.radius = 13;
+      this.barrelLen = 4.2;
     }
   }
 
@@ -351,6 +426,8 @@ export class Vehicle {
 
   board(who, seat) {
     if (!this.alive || this[seat]) return false;
+    // Sitting in the cockpit of a parked deck jet releases it from the deck.
+    if (seat === 'driver') this.releaseFromDeck();
     this[seat] = who;
     return true;
   }
@@ -397,7 +474,9 @@ export class Vehicle {
     }
     this.cd = Math.max(0, this.cd - dt);
     this.mgCd = Math.max(0, this.mgCd - dt);
+    this.missileCd = Math.max(0, (this.missileCd || 0) - dt);
     const g = this.game;
+    if (this.carried) { this.followCarrier(dt); return; }
 
     if (!this.crewed) {
       // Settle onto the ground, or float on the water.
@@ -409,7 +488,7 @@ export class Vehicle {
         this.mesh.rotation.x = damp(this.mesh.rotation.x, Math.sin(this.bobT * 0.6) * 0.012, 3, dt);
         this.mesh.rotation.z = damp(this.mesh.rotation.z, Math.cos(this.bobT * 0.5) * 0.015, 3, dt);
       } else if (this.type === 'plane') {
-        const ground = g.terrain.height(this.pos.x, this.pos.z) + 1.35;
+        const ground = this.groundUnder();
         this.airborne = this.pos.y > ground + 2;
         if (this.airborne) {
           // An abandoned plane glides down rather than hanging in the sky.
@@ -598,44 +677,81 @@ export class Vehicle {
     const g = this.game;
     const throttle = ctl.throttle || 0;
     const steer = ctl.steer || 0;
-    const ground = g.terrain.height(this.pos.x, this.pos.z) + 1.35;
+    const terrainH = g.terrain.height(this.pos.x, this.pos.z);
+    const deckH = g.platformY ? g.platformY(this.pos.x, this.pos.z) : -Infinity;
+    const onDeck = deckH > terrainH + 2;
+    const ground = (onDeck ? deckH : terrainH) + 1.35;
     const onGround = this.pos.y <= ground + 1.2 && !this.airborne;
 
     if (onGround) {
-      // Take-off roll: build speed along the runway until the wing lifts.
-      this.speed = damp(this.speed, throttle > 0 ? 64 : 0, 0.55, dt);
+      // Take-off roll. A catapult shot on a carrier deck is much shorter and
+      // more violent than a runway run.
+      this.speed = damp(this.speed, throttle > 0 ? (onDeck ? 72 : 64) : 0, onDeck ? 0.34 : 0.55, dt);
+      if (throttle > 0) this.speed = Math.max(this.speed, Math.min(onDeck ? 62 : 54, this.speed + (onDeck ? 30 : 20) * dt));
       this.pitch = damp(this.pitch, 0, 4, dt);
       this.roll = damp(this.roll, 0, 4, dt);
       if (Math.abs(this.speed) > 3) this.yaw += steer * 0.55 * dt * clamp(this.speed / 40, 0.2, 1);
       const nx = this.pos.x - Math.sin(this.yaw) * this.speed * dt;
       const nz = this.pos.z - Math.cos(this.yaw) * this.speed * dt;
       const nh = g.terrain.height(nx, nz);
-      if (nh > g.terrain.waterY - 0.6 && g.terrain.slope(nx, nz) < 0.5) {
+      const nd = g.platformY ? g.platformY(nx, nz) : -Infinity;
+      if (onDeck) {
+        // Rolling along the flight deck: the sea underneath is irrelevant.
         this.pos.x = nx; this.pos.z = nz;
-      } else {
-        this.speed *= 0.2;
-      }
-      this.pos.y = damp(this.pos.y, ground, 8, dt);
-      if (this.speed > 52) {
+        if (nd < this.pos.y - 4 || nd === -Infinity) {
+          // Ran off the bow: the cat shot ends and the jet flies.
+          this.airborne = true;
+          this.pos.y += 2.4;
+          this.pitch = 0.14;
+          this.speed = Math.max(this.speed, 58);
+        } else {
+          this.pos.y = damp(this.pos.y, nd + 1.35, 10, dt);
+        }
+      } else if (nh > g.terrain.waterY - 8 && g.terrain.slope(nx, nz) < 0.5) {
+        this.pos.x = nx; this.pos.z = nz;
+        this.pos.y = damp(this.pos.y, nh + 1.35, 8, dt);
+        if (this.speed > 52) {
+          this.airborne = true;
+          this.pos.y = nh + 3.4;
+          this.pitch = 0.16;
+        }
+      } else if (this.speed > 46) {
+        // Rotate over a shoreline or a jetty instead of stopping dead.
         this.airborne = true;
-        this.pos.y = ground + 3.4;
+        this.pos.x = nx; this.pos.z = nz;
+        this.pos.y = Math.max(this.pos.y, g.terrain.waterY) + 3.4;
         this.pitch = 0.16;
+      } else {
+        this.speed *= 0.55;
       }
-      this.mesh.rotation.set(0, this.yaw, 0);
-      this.mesh.position.copy(this.pos);
-      return;
+      if (!this.airborne) {
+        this.mesh.rotation.set(0, this.yaw, 0);
+        this.mesh.position.copy(this.pos);
+        this.bombCd = Math.max(0, (this.bombCd || 0) - dt);
+        return;
+      }
     }
 
     this.airborne = true;
-    this.speed = damp(this.speed, 36 + throttle * 82, 0.85, dt);
+    // Energy: a climb bleeds speed, a dive buys it back, throttle adds thrust.
+    const speedTarget = 52 + throttle * 78;
+    this.speed = damp(this.speed, speedTarget, 0.9, dt);
+    this.speed = clamp(this.speed - Math.sin(this.pitch) * 24 * dt, 26, 178);
     this.pitch = damp(this.pitch, clamp((ctl.lift || 0) * 0.34, -0.4, 0.4), 2.6, dt);
     this.roll = damp(this.roll, clamp(steer * 0.95, -0.95, 0.95), 2.2, dt);
-    // Bank turns the aircraft: rolling into a turn is what changes heading.
-    this.yaw += this.roll * 1.25 * dt * clamp(this.speed / 92, 0.22, 1.15);
+    // Bank turns the aircraft, but the turn rate is limited by airspeed: slow
+    // jets need a wide arc, fast ones can pull hard.
+    this.yaw += this.roll * 1.25 * dt * clamp(this.speed / 92, 0.15, 1.2);
 
+    // The velocity vector lags the nose, so hard turns drift sideways rather
+    // than snapping the jet onto rails.
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
-    this.pos.x -= Math.sin(this.yaw) * cp * this.speed * dt;
-    this.pos.z -= Math.cos(this.yaw) * cp * this.speed * dt;
+    const nx = -Math.sin(this.yaw) * cp, nz = -Math.cos(this.yaw) * cp;
+    this.flightX = damp(this.flightX === undefined ? nx : this.flightX, nx, 3.1, dt);
+    this.flightZ = damp(this.flightZ === undefined ? nz : this.flightZ, nz, 3.1, dt);
+    const fl = Math.hypot(this.flightX, this.flightZ) || 1;
+    this.pos.x += (this.flightX / fl) * this.speed * dt;
+    this.pos.z += (this.flightZ / fl) * this.speed * dt;
     this.pos.y += sp * this.speed * dt;
     if (this.speed < 46) this.pos.y -= (46 - this.speed) * 0.22 * dt;
 
@@ -664,10 +780,17 @@ export class Vehicle {
     const t = g.terrain;
     const throttle = ctl.throttle || 0;
     let steer = ctl.steer || 0;
-    const maxSpeed = this.type === 'carrier' ? 9 : this.type === 'cruiser' ? 13 : 16;
-    const accel = this.type === 'carrier' ? 2.0 : this.type === 'cruiser' ? 2.4 : 3.0;
-    const turnRate = this.type === 'carrier' ? 0.05 : this.type === 'cruiser' ? 0.08 : 0.11;
-    const draft = this.type === 'carrier' ? 4.2 : this.type === 'cruiser' ? 3.2 : 2.4;
+    const maxSpeed = this.type === 'carrier' ? 9 : this.type === 'cruiser' ? 13 : this.type === 'submarine' ? 11 : 16;
+    const accel = this.type === 'carrier' ? 2.0 : this.type === 'cruiser' ? 2.4 : this.type === 'submarine' ? 2.2 : 3.0;
+    const turnRate = this.type === 'carrier' ? 0.05 : this.type === 'cruiser' ? 0.08 : this.type === 'submarine' ? 0.1 : 0.11;
+    const draft = this.type === 'carrier' ? 4.2 : this.type === 'cruiser' ? 3.2 : this.type === 'submarine' ? 3.0 : 2.4;
+
+    // A submarine can slip under the surface, which hides it from gunfire.
+    if (this.type === 'submarine') {
+      const dive = -(ctl.lift || 0);
+      this.subDepth = clamp(this.subDepth + dive * 4 * dt, 0, 9);
+      this.pos.y = t.waterY + 0.1 - this.subDepth;
+    }
 
     this.speed += throttle * accel * dt;
     this.speed -= this.speed * 0.32 * dt;
@@ -760,6 +883,106 @@ export class Vehicle {
     g.audio.click();
   }
 
+  // Floor under an aircraft: terrain, or a flight deck when it is parked on one.
+  groundUnder() {
+    const g = this.game;
+    let h = g.terrain.height(this.pos.x, this.pos.z);
+    if (g.platformY) {
+      const p = g.platformY(this.pos.x, this.pos.z);
+      if (p > h) h = p;
+    }
+    // A shallow helicopter pad or carrier deck must not be read from below.
+    return h + 1.35;
+  }
+
+  // Parked aircraft ride their carrier until somebody straps in.
+  followCarrier() {
+    const c = this.carried;
+    if (!c || !c.alive) { this.carried = null; return; }
+    const slot = this.deckSlot || { x: 0, z: 0, ry: 0 };
+    const cw = Math.cos(c.yaw), sw = Math.sin(c.yaw);
+    this.pos.x = c.pos.x + slot.x * cw + slot.z * sw;
+    this.pos.z = c.pos.z - slot.x * sw + slot.z * cw;
+    this.pos.y = c.pos.y + 9.6;
+    this.yaw = c.yaw + (slot.ry || 0);
+    this.speed = 0;
+    this.airborne = false;
+    this.mesh.rotation.set(0, this.yaw, 0);
+    this.mesh.position.copy(this.pos);
+  }
+
+  releaseFromDeck() {
+    const c = this.carried;
+    if (!c) return;
+    this.carried = null;
+    this.pos.y = c.pos.y + 9.6;
+    this.airborne = false;
+    this.speed = 0;
+  }
+
+  // Air-to-air missile: locks the nearest enemy aircraft inside a forward cone.
+  fireMissile(dirArg) {
+    if (!this.alive || this.missiles <= 0 || this.missileCd > 0) return;
+    const g = this.game;
+    this.missiles--;
+    this.missileCd = 2.8;
+    const owner = this.driver || this.gunner || g.player;
+    const dir = new THREE.Vector3();
+    if (dirArg) dir.copy(dirArg).normalize();
+    else dir.set(0, 0, -1).applyQuaternion(this.mesh.quaternion).normalize();
+    let target = null, best = 1500;
+    for (const v of g.vehicles) {
+      if (!v.alive || v === this || v.team === this.team || !isAir(v.type)) continue;
+      const d = v.pos.distanceTo(this.pos);
+      if (d > best) continue;
+      const to = v.pos.clone().sub(this.pos).normalize();
+      if (to.dot(dir) > 0.5) { best = d; target = v; }
+    }
+    const pos = this.muzzleWorld().add(new THREE.Vector3(0, -0.3, 0));
+    g.effects.rocket(pos, dir, {
+      speed: 300, radius: 11, damage: 210, team: this.team, owner,
+      homing: 1.8, target,
+    });
+    const m = (this.missileMeshes || []).find((mm) => mm.visible);
+    if (m) m.visible = false;
+    g.audio.burst({ dur: 0.7, freq: 320, gain: 0.22, pos, sweep: 1.8 });
+    if (this.driver === g.player) g.hud?.toast(`MISSILES ${this.missiles}`, 'eagle');
+  }
+
+  // Helicopter rocket pods: a pair of unguided rockets per trigger pull.
+  fireRockets(dirArg) {
+    const g = this.game;
+    this.mgCd = 0.42;
+    const owner = this.driver || this.gunner || g.player;
+    const dir = new THREE.Vector3();
+    if (dirArg) dir.copy(dirArg).normalize();
+    else g.camera.getWorldDirection(dir);
+    const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    for (const sgn of [-1, 1]) {
+      const pos = this.pos.clone().add(new THREE.Vector3(0, 1.1, 0)).addScaledVector(side, sgn * 1.75).addScaledVector(fwd, 2.4);
+      const d = dir.clone();
+      d.x += rand(0.02, -0.02); d.y += rand(0.02, -0.02);
+      g.effects.rocket(pos, d, { speed: 135, radius: 9, damage: 145, team: this.team, owner });
+    }
+    g.audio.burst({ dur: 0.5, freq: 260, gain: 0.22, pos: this.pos, sweep: 0.8 });
+    if (this.driver === g.player) g.player.viewKick.z += 0.05;
+  }
+
+  torpedoTarget(dir) {
+    let best = null, bd = 720;
+    for (const v of this.game.vehicles) {
+      if (!v.alive || v === this || v.team === this.team) continue;
+      if (!isShip(v.type) && v.type !== 'boat') continue;
+      const d = v.pos.distanceTo(this.pos);
+      if (d > bd) continue;
+      const to = v.pos.clone().sub(this.pos).normalize();
+      if (to.dot(dir) < 0.4) continue;
+      bd = d; best = v;
+    }
+    return best;
+  }
+
   muzzleWorld(out = new THREE.Vector3()) {
     if (this.type === 'tank') {
       this.mesh.updateMatrixWorld(true);
@@ -815,6 +1038,22 @@ export class Vehicle {
       g.effects.muzzleFlash(muzzle, dir);
       return;
     }
+    if (this.type === 'submarine') {
+      this.cd = playerFiring ? 8 : rand(13, 9);
+      this.torpSide = -(this.torpSide || 1);
+      const d = dir.clone();
+      const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar(this.torpSide * 0.05);
+      d.add(side).normalize();
+      const pos = this.pos.clone().setY(this.pos.y - 1.2).addScaledVector(d, 20);
+      g.effects.rocket(pos, d, {
+        speed: 38, radius: 15, damage: 460, team: this.team, owner,
+        homing: 0.9, target: this.torpedoTarget(dir), wake: true,
+      });
+      g.audio.gunshot('sniper', this.pos);
+      g.audio.burst({ dur: 0.9, freq: 220, gain: 0.2, pos, sweep: 0.5 });
+      if (playerFiring) g.player.viewKick.z += 0.06;
+      return;
+    }
     if (isShip(this.type)) {
       const heavy = this.type === 'cruiser';
       this.cd = playerFiring ? (heavy ? 3.0 : 2.0) : rand(heavy ? 5.2 : 3.4, heavy ? 3.6 : 2.4);
@@ -852,7 +1091,12 @@ export class Vehicle {
 
   fireMG(dirArg) {
     if (this.type === 'plane') {
-      this.dropBomb();
+      if (this.airborne && this.missiles > 0) this.fireMissile(dirArg);
+      else this.dropBomb();
+      return;
+    }
+    if (this.type === 'heli') {
+      this.fireRockets(dirArg);
       return;
     }
     if (isShip(this.type)) {
@@ -954,8 +1198,21 @@ export class VehicleManager {
     bases.forEach((f, i) => {
       const team = i === 0 ? 'eagle' : 'raven';
       const sign = i === 0 ? 1 : -1;
+      // Nudge a parked vehicle onto dry, gentle ground: some islands have a
+      // lagoon cutting straight through the apron offsets.
+      const drySpot = (x, z) => {
+        const t = this.game.terrain;
+        for (let r = 0; r <= 150; r += 6) {
+          for (let a = 0; a < 8; a++) {
+            const ang = (a / 8) * Math.PI * 2;
+            const px = x + Math.cos(ang) * r, pz = z + Math.sin(ang) * r;
+            if (t.height(px, pz) > t.waterY + 0.8 && t.slope(px, pz) < 0.4) return [px, pz];
+          }
+        }
+        return [x, z];
+      };
       const mk = (type, dx, dz, yaw) => {
-        const x = f.x + dx, z = f.z + dz;
+        const [x, z] = drySpot(f.x + dx, f.z + dz);
         const v = new Vehicle(this.game, type, team, new THREE.Vector3(x, this.game.terrain.height(x, z), z), yaw);
         this.vehicles.push(v);
       };
@@ -967,7 +1224,7 @@ export class VehicleManager {
       // Aircraft sit on the apron, nose towards the middle of the map.
       const apronYaw = Math.atan2(-(0 - (f.x + 38)), -(0 - (f.z - 34 * sign)));
       for (const [dx, dz] of [[38, -34 * sign], [52, -34 * sign]]) {
-        const ax = f.x + dx, az = f.z + dz;
+        const [ax, az] = drySpot(f.x + dx, f.z + dz);
         const v = new Vehicle(this.game, 'plane', team,
           new THREE.Vector3(ax, this.game.terrain.height(ax, az) + 1.35, az), apronYaw);
         this.vehicles.push(v);
@@ -986,30 +1243,31 @@ export class VehicleManager {
       }
     });
 
-    // Capital ships: one carrier and an escort group per side, anchored in the
-    // deepest water within reach of each base.
+    // Capital ships and submarines are moored at each team's port, laid out in
+    // the bay so a carrier has sea room to turn and launch.
     const used = [];
+    const half = this.game.terrain.half;
     const freeSpot = (x, z, gap) => used.every((u) => Math.hypot(u.x - x, u.z - z) > gap);
-    const placeShip = (type, team, base, radius, gap) => {
-      for (let r = 60; r <= radius; r += 30) {
+    const putShip = (type, team, cx, cz, gap) => {
+      const t = this.game.terrain;
+      const need = type === 'carrier' ? 7 : type === 'submarine' ? 5 : 4.5;
+      for (let r = 0; r <= 320; r += 24) {
         for (let a = 0; a < 14; a++) {
-          const ang = (a / 14) * Math.PI * 2 + r * 0.13;
-          const x = base.x + Math.cos(ang) * r, z = base.z + Math.sin(ang) * r;
-          if (Math.abs(x) > this.game.terrain.half - 90 || Math.abs(z) > this.game.terrain.half - 90) continue;
+          const ang = (a / 14) * Math.PI * 2 + r * 0.07;
+          const x = cx + Math.cos(ang) * r, z = cz + Math.sin(ang) * r;
+          if (Math.abs(x) > half - 42 || Math.abs(z) > half - 42) continue;
           if (!freeSpot(x, z, gap)) continue;
-          const depth = this.game.terrain.waterY - this.game.terrain.height(x, z);
-          if (depth < (type === 'carrier' ? 7 : 4.5)) continue;
+          if (t.waterY - t.height(x, z) < need) continue;
           let clear = true;
           for (let k = 0; k < 6; k++) {
             const ka = (k / 6) * Math.PI * 2;
             const sx = x + Math.cos(ka) * (type === 'carrier' ? 70 : 40);
             const sz = z + Math.sin(ka) * (type === 'carrier' ? 70 : 40);
-            if (this.game.terrain.height(sx, sz) > this.game.terrain.waterY - 3.5) { clear = false; break; }
+            if (t.height(sx, sz) > t.waterY - 3.2) { clear = false; break; }
           }
           if (!clear) continue;
           const yaw = Math.atan2(-(0 - x), -(0 - z));
-          const v = new Vehicle(this.game, type, team,
-            new THREE.Vector3(x, this.game.terrain.waterY + 0.1, z), yaw);
+          const v = new Vehicle(this.game, type, team, new THREE.Vector3(x, t.waterY + 0.1, z), yaw);
           this.vehicles.push(v);
           used.push({ x, z });
           return v;
@@ -1017,10 +1275,26 @@ export class VehicleManager {
       }
       return null;
     };
-    placeShip('carrier', 'eagle', flags[0], 430, 90);
-    placeShip('cruiser', 'eagle', flags[0], 400, 70);
-    placeShip('frigate', 'raven', flags[flags.length - 1], 400, 70);
-    placeShip('cruiser', 'raven', flags[flags.length - 1], 430, 70);
+    const ports = this.game.world.ports || [];
+    for (const team of ['eagle', 'raven']) {
+      const port = ports.find((p) => p.team === team);
+      const base = team === 'eagle' ? flags[0] : flags[flags.length - 1];
+      const anchor = port ? port.water : base;
+      const spots = [[anchor.x, anchor.z]];
+      if (base && (base.x !== anchor.x || base.z !== anchor.z)) spots.push([base.x, base.z]);
+      const place = (type, gap) => {
+        for (const [sx, sz] of spots) {
+          const v = putShip(type, team, sx, sz, gap);
+          if (v) return v;
+        }
+        return null;
+      };
+      const carrier = place('carrier', 110);
+      place('cruiser', 85);
+      place('frigate', 70);
+      place('submarine', 70);
+      if (carrier) this.addDeckJets(carrier);
+    }
 
     // A pair of neutral boats mid-map so either side can contest the water.
     const midWater = this.waterNear(0, 0, 320);
@@ -1035,6 +1309,53 @@ export class VehicleManager {
     return this.vehicles;
   }
 
+  // A carrier air wing: four real jets parked on deck, ride-along until a
+  // pilot straps in, then they launch off the bow.
+  addDeckJets(carrier) {
+    const slots = [[5, -34, 0], [5, -12, 0], [-6, 26, 0], [-6, 46, 0]];
+    for (const [x, z, ry] of slots) {
+      const p = new Vehicle(this.game, 'plane', carrier.team, carrier.pos.clone(), carrier.yaw + ry);
+      p.carried = carrier;
+      p.deckSlot = { x, z, ry };
+      p.followCarrier();
+      this.vehicles.push(p);
+    }
+  }
+
+  // Flags hand out vehicles: an airfield gives aircraft, a coastal flag gives
+  // boats, everything else gets armour.
+  spawnForFlag(flag, team) {
+    if (!flag) return null;
+    const t = this.game.terrain;
+    const near = this.vehicles.filter((v) => v.alive && v.team === team
+      && Math.hypot(v.pos.x - flag.x, v.pos.z - flag.z) < 70).length;
+    if (near >= 2) return null;
+    const waterHere = t.waterY > -30 && t.height(flag.x, flag.z) < t.waterY - 1.2;
+    let type = 'jeep';
+    if (flag.name && flag.name.includes('Airfield')) type = 'plane';
+    else if (waterHere) type = 'boat';
+    else if (flag.name && flag.name.includes('Base')) type = 'tank';
+    if (type === 'boat') {
+      const w = this.waterNear(flag.x, flag.z, 160, 2.2);
+      if (!w) return null;
+      const yaw = Math.atan2(-(0 - w.x), -(0 - w.z));
+      const v = new Vehicle(this.game, 'boat', team, new THREE.Vector3(w.x, t.waterY + 0.1, w.z), yaw);
+      this.vehicles.push(v);
+      return v;
+    }
+    for (let tries = 0; tries < 24; tries++) {
+      const a = rand(Math.PI * 2), r = rand(30, 16);
+      const x = flag.x + Math.cos(a) * r, z = flag.z + Math.sin(a) * r;
+      if (t.height(x, z) < t.waterY + 0.5) continue;
+      const yaw = Math.atan2(-(0 - x), -(0 - z));
+      const y = type === 'plane' ? t.height(x, z) + 1.35 : t.height(x, z);
+      const v = new Vehicle(this.game, type, team, new THREE.Vector3(x, y, z), yaw);
+      this.vehicles.push(v);
+      return v;
+    }
+    return null;
+  }
+
   // Capital ships and aircraft go to war already crewed: a destroyer does not
   // wait at the quay for somebody to walk aboard.
   seedCrews(bots) {
@@ -1045,11 +1366,10 @@ export class VehicleManager {
       for (const v of this.vehicles) {
         if (v.team !== team || !v.alive) continue;
         if (isShip(v.type)) {
+          // One captain is enough; the rest of the team fights ashore.
           const driver = take();
           if (driver && v.freeSeats().includes('driver')) driver.boardVehicle(v, 'driver');
-          const gunner = take();
-          if (gunner && v.freeSeats().includes('gunner')) gunner.boardVehicle(v, 'gunner');
-        } else if (v.type === 'plane') {
+        } else if (v.type === 'plane' && !v.carried) {
           const pilot = take();
           if (pilot && v.freeSeats().includes('driver')) pilot.boardVehicle(v, 'driver');
         }

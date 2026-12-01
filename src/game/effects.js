@@ -181,6 +181,7 @@ export class Effects {
       fuse: 12, radius: opts.radius ?? 8.5, damage: opts.damage ?? 230,
       team: opts.team ?? 'eagle', owner: opts.owner ?? null, age: 0,
       smoke: false, rocket: 1, gravity: 0,
+      homing: opts.homing || 0, target: opts.target || null, wake: !!opts.wake,
       spin: new THREE.Vector3(0, 0, 0),
     });
   }
@@ -295,7 +296,25 @@ export class Effects {
       const g = this.grenades[i];
       g.age += dt;
       g.vel.y -= (g.gravity ?? 18) * dt;
+      // Guided missiles steer towards their lock; unguided rockets just fly.
+      if (g.homing && g.target && g.target.alive && g.age < 9) {
+        const tp = g.target.pos.clone();
+        tp.y += 1.2;
+        const want = tp.sub(g.m.position).normalize().multiplyScalar(g.vel.length());
+        g.vel.lerp(want, Math.min(1, g.homing * dt));
+      }
       g.m.position.addScaledVector(g.vel, dt);
+      if (g.wake) {
+        const puff = this.fx[this.fx.length - 1];
+        if (!puff || puff.kind !== 'rocket' || puff.age > 0.3) {
+          const mat = new THREE.SpriteMaterial({ map: this.tex, color: 0xdfe6ea, transparent: true, opacity: 0.35, depthWrite: false });
+          const sp = new THREE.Sprite(mat);
+          sp.position.copy(g.m.position);
+          sp.scale.setScalar(1.1);
+          this.scene.add(sp);
+          this.fx.push({ m: sp, age: 0, life: 0.9, kind: 'rocket' });
+        }
+      }
       const gh = terrain.height(g.m.position.x, g.m.position.z);
       const groundHit = g.m.position.y < gh + 0.09;
       if (groundHit) {

@@ -87,6 +87,7 @@ export class Scenery {
     this.group = new THREE.Group();
     this.flags = [];
     this.flagMeshes = [];
+    this.ports = [];
     this.rand = mulberry32(this.map.seed + 555);
   }
 
@@ -98,6 +99,7 @@ export class Scenery {
     this.buildGrass();
     this.buildFlags();
     this.buildBases();
+    this.buildPorts();
     this.buildOutposts();
     return this.group;
   }
@@ -366,6 +368,125 @@ export class Scenery {
       box(46, 0.14, 34, 0x5a5d60, 2, 0.08, 0, g, 0.96);
 
       this.group.add(g);
+    });
+  }
+
+
+  // Each team base gets a working harbour: quay, piers, gantry cranes and
+  // container stacks, cut into the shoreline that the ocean rim creates.
+  buildPorts() {
+    const flags = this.map.flags;
+    if (!(this.terrain.waterY > -30)) return;
+    const wy = this.terrain.waterY;
+    const half = this.map.halfSize;
+    const bases = [flags[0], flags[flags.length - 1]];
+    bases.forEach((f, idx) => {
+      const team = idx === 0 ? 'eagle' : 'raven';
+      let dx = f.x, dz = f.z;
+      const l = Math.hypot(dx, dz) || 1;
+      dx /= l; dz /= l;
+      // March seaward from the flag until the seabed drops away.
+      let shore = null;
+      // Sweep a fan of headings: a headland can hide the water directly
+      // seaward of the base.
+      for (const off of [0, 0.3, -0.3, 0.6, -0.6, 0.95, -0.95]) {
+        const ca = Math.cos(off), sa = Math.sin(off);
+        const sx0 = dx * ca - dz * sa, sz0 = dx * sa + dz * ca;
+        for (let r = 20; r <= 400; r += 3) {
+          const x = f.x + sx0 * r, z = f.z + sz0 * r;
+          if (Math.abs(x) > half - 25 || Math.abs(z) > half - 25) break;
+          if (this.terrain.height(x, z) < wy - 1.6) {
+            shore = { x, z, r };
+            dx = sx0; dz = sz0;
+            break;
+          }
+        }
+        if (shore) break;
+      }
+      if (!shore) return;
+      const yaw = Math.atan2(-dx, -dz);
+      const g = new THREE.Group();
+      g.position.set(shore.x, wy, shore.z);
+      g.rotation.y = yaw;
+
+      // Quay deck runs along the shore, piers reach out to sea (-Z local).
+      box(96, 2.6, 30, 0x7c7f80, 0, 0.2, 17, g, 0.94);
+      box(96, 3.4, 2.4, 0x686c6d, 0, 0.4, 2.6, g, 0.92);
+      for (let i = -5; i <= 5; i++) box(0.5, 1.0, 0.5, 0x4c5052, i * 9, 2.1, 2.2, g);
+      // Crane rails and bollards.
+      for (const side of [-1, 1]) box(96, 0.22, 0.5, 0x565b5d, 0, 1.55, 10 + side * 9, g);
+
+      this.game.platforms.push({ x: shore.x + 17 * Math.sin(yaw), z: shore.z + 17 * Math.cos(yaw), hw: 48, hd: 15, y: wy + 1.5, yaw });
+      const pierZ = [-26, -54];
+      for (let pi = 0; pi < 2; pi++) {
+        const px = pi === 0 ? -30 : 30;
+        const pz = pierZ[pi];
+        const len = pi === 0 ? 62 : 48;
+        box(9, 1.1, len, 0x8b8f8f, px, 1.9, pz, g, 0.9);
+        box(9.6, 0.5, len, 0x5d6264, px, 1.3, pz, g, 0.95);
+        for (let i = 0; i < 7; i++) {
+          for (const side of [-1, 1]) {
+            cyl(0.42, 0.46, 8, 6, 0x5a5f5f, px + side * 4, -2.2, pz - len / 2 + 3 + i * (len - 6) / 6, g, 0.95);
+          }
+        }
+        // Mooring bollards and crane corner blocks.
+        for (let i = 0; i < 5; i++) cyl(0.26, 0.3, 0.5, 8, 0x3d4243, px + 3.6, 2.1, pz - len / 2 + 5 + i * (len - 10) / 4, g, 0.6);
+        const wx = shore.x + px * Math.cos(yaw) + pz * Math.sin(yaw);
+        const wz = shore.z - px * Math.sin(yaw) + pz * Math.cos(yaw);
+        this.game.platforms.push({ x: wx, z: wz, hw: 4.8, hd: len / 2, y: wy + 2.5, yaw });
+      }
+
+      // Gantry cranes straddling the quay.
+      for (const px of [-30, 30]) {
+        const cg = new THREE.Group();
+        cg.position.set(px, 0, 5);
+        for (const [lx, lz] of [[-5, -4], [5, -4], [-5, 4], [5, 4]]) box(1.5, 26, 1.5, 0xd6a52c, lx, 13, lz, cg);
+        box(12, 1.8, 3.2, 0xd6a52c, 0, 26.5, 0, cg);
+        box(3.2, 2.2, 22, 0xcf9f28, 0, 25.4, -12, cg);
+        box(2.4, 1.6, 2.6, 0x8a6d1c, 0, 23.6, -19, cg);
+        box(6, 3.2, 5, 0x4f5658, 0, 3.2, 0, cg);
+        box(1.0, 1.6, 1.0, 0xe8e2cf, 4.6, 5.0, -1.5, cg);
+        g.add(cg);
+      }
+
+      // Warehouses behind the quay.
+      for (const [wx, wz, ww] of [[-36, 36, 26], [34, 34, 22]]) {
+        box(ww, 9, 16, 0x9a9c94, wx, 4.5, wz, g);
+        box(ww + 1, 1.2, 17, 0x5f6360, wx, 9.6, wz, g);
+        for (let d = 0; d < 3; d++) box(4.4, 4.6, 0.4, 0x585d5e, wx - 6 + d * 6, 2.4, wz - 8.2, g);
+      }
+
+      // Container stacks: the visual signature of a working port.
+      const colors = [0x8d3b34, 0x2f5d7a, 0x5c6b39, 0xb07a2a, 0x7a4a6b, 0x37636b];
+      for (let st = 0; st < 5; st++) {
+        const sx = -40 + st * 19;
+        const sz = 20 + (st % 2) * 4;
+        const h = 2 + (st % 3);
+        for (let lvl = 0; lvl < h; lvl++) {
+          box(12.2, 2.5, 4.6, colors[(st + lvl) % colors.length], sx, 3.1 + lvl * 2.6, sz, g, 0.88);
+        }
+      }
+
+      // Fuel farm and a lighthouse-style harbour light.
+      for (let i = 0; i < 3; i++) {
+        const tank = cyl(3.4, 3.4, 7, 14, 0x77806b, -58, 3.6, 30 + i * 9, g, 0.6);
+        tank.rotation.z = Math.PI / 2;
+      }
+      const lh = new THREE.Group();
+      lh.position.set(46, 0, 4);
+      cyl(3.6, 4.4, 4, 10, 0x8f918c, 0, 2, 0, lh);
+      cyl(1.5, 2.0, 16, 10, 0xd9d6c8, 0, 12, 0, lh);
+      cyl(1.9, 1.9, 2.2, 10, 0x2c3a40, 0, 21, 0, lh);
+      g.add(lh);
+
+      this.group.add(g);
+      // Ship anchorage: a point well clear of the piers, out in the bay.
+      const bx = shore.x + dx * 95, bz = shore.z + dz * 95;
+      this.ports.push({
+        team, yaw, x: shore.x, z: shore.z,
+        water: { x: bx, z: bz },
+        dir: { x: dx, z: dz },
+      });
     });
   }
 

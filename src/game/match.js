@@ -59,6 +59,16 @@ export class Match {
 
   spawnPointFor(team) {
     const g = this.game;
+    // Part of each wave arrives on the deck of the team carrier when it is
+    // still afloat, so the carrier keeps acting as a forward spawn.
+    if (Math.random() < 0.35) {
+      const freeJet = g.vehicles.some((v) => v.alive && v.team === team
+        && v.type === 'plane' && v.carried && !v.driver);
+      if (freeJet) {
+        const deck = this.carrierSpawn(team);
+        if (deck) return deck;
+      }
+    }
     const flags = g.world.flags;
     const owned = flags.filter((f) => f.team === team);
     const f = owned.length ? pick(owned) : flags[team === 'eagle' ? 0 : flags.length - 1];
@@ -70,11 +80,33 @@ export class Match {
     return new THREE.Vector3(f.x, g.terrain.height(f.x, f.z), f.z);
   }
 
+  // Deck spawn for bots on their own carrier, used when the carrier is alive
+  // and the soldier has no better forward position.
+  carrierSpawn(team) {
+    const g = this.game;
+    if (!g.carrierSpawn) return null;
+    return g.carrierSpawn(team);
+  }
+
   respawnBot(bot) {
     if (this.ended) return;
     if (this.tickets[bot.team] <= 0) return;
     if (this.mode === 'survival' && bot.team === 'raven') return;
-    bot.spawnAt(this.spawnPointFor(bot.team));
+    let sp = this.spawnPointFor(bot.team);
+    // A soldier dropped on a flight deck climbs straight into a parked jet
+    // instead of wandering across the deck and falling into the sea.
+    const jet = this.game.vehicles.find((v) => v.alive && v.team === bot.team
+      && v.type === 'plane' && v.carried && !v.driver && v.pos.distanceTo(sp) < 95);
+    if (jet) {
+      sp = new THREE.Vector3(jet.pos.x, this.game.platformY(jet.pos.x, jet.pos.z), jet.pos.z);
+    }
+    bot.spawnAt(sp);
+    if (jet) {
+      bot.boardVehicle(jet, 'driver');
+      bot.mount = null;
+      bot.mountT = 0;
+      bot.mountCd = 0;
+    }
   }
 
   onBotKilled(bot, opts) {
@@ -227,6 +259,9 @@ export class Match {
         g.hud?.killfeed(null, null, msg, f.team, false);
         g.audio.capture(f.team === 'eagle');
         if (f.team === 'eagle') g.player.score += 250;
+        // A captured checkpoint becomes a forward depot: the new owner gets a
+        // vehicle delivered there, aircraft if it is an airfield.
+        g.vehicleManager?.spawnForFlag(f, f.team);
       }
     }
 

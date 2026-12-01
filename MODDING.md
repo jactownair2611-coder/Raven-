@@ -74,7 +74,9 @@ validation, the loader logs the reason and continues with the rest.
 | `name` | ≤ 40 chars | Shown in the deployment list. |
 | `subtitle` | ≤ 160 chars | One-line description. |
 | `seed` | 0–1e9 | Terrain noise seed. Same seed = same ground. |
-| `halfSize` | 120–600 | Half the map width in metres. |
+| `halfSize` | 120–600 | Half the map width in metres. Stock maps use 520–620. |
+| `ocean` | 0–1.2 | Share of the map radius that becomes open sea past the coast. Optional, default 0. |
+| `oceanDepth` | 10–120 | How far the sea floor drops below `terrain.water` past the coast. Optional. |
 | `terrain.hills` | 0–60 | Broad rolling hills. |
 | `terrain.ridges` | 0–180 | Sharp ridge amplitude. |
 | `terrain.roughness` | 0.2–3 | Fine noise. |
@@ -96,6 +98,11 @@ validation, the loader logs the reason and continues with the rest.
 
 Flags are clamped to `halfSize - 12` so objectives never sit off the map. A map needs at
 least one capture point between the two bases; three flags total is the minimum.
+
+Adding `"ocean"` and `"oceanDepth"` gives the map a coastline and water ring. A flag named with
+`Airfield` draws jets when captured, a flag standing in water draws boats, the two base flags
+get armour, and any map with ocean also gets a port at each team base where the carrier,
+cruiser, frigate and submarine moor.
 
 ## Weapon packs
 
