@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Ravenfield Web Clone - Prototype</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: sans-serif; user-select: none; }
+    #crosshair {
+      position: fixed; top: 50%; left: 50%;
+      width: 12px; height: 12px;
+      border: 2px solid white; border-radius: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+    #hud {
+      position: fixed; bottom: 20px; left: 20px;
+      color: white; background: rgba(0, 30, 80, 0.75);
+      padding: 12px 18px; border-radius: 6px;
+      font-weight: bold; font-size: 16px;
+    }
+    #instructions {
+      position: fixed; inset: 0;
+      background: rgba(0, 0, 0, 0.75); color: white;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      cursor: pointer; text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="crosshair"></div>
+  <div id="hud">TEAM: EAGLE (BLUE) | AMMO: <span id="ammo">30</span> / 30 | R to Reload</div>
+  <div id="instructions">
+    <h1>RAVENFIELD WEB PROTOTYPE</h1>
+    <p>Click anywhere to play</p>
+    <p>WASD = Move | SPACE = Jump | SHIFT = Sprint | LEFT CLICK = Shoot | R = Reload</p>
+  </div>
+
+  <!-- Load Three.js from CDN (no downloads needed) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+    // 1. SCENE & RENDERER
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb); // Sky blue
+    scene.fog = new THREE.Fog(0x87ceeb, 40, 220);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 500);
+    camera.position.set(0, 2, 35); // Start at Eagle (Blue) base
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    // 2. LIGHTING
+    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+    sun.position.set(50, 80, 40);
+    sun.castShadow = true;
+    scene.add(sun);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+
+    // 3. MAP: OCEAN, ISLAND, COVER, & CAPTURE FLAGS
+    // Ocean
+    const water = new THREE.Mesh(
+      new THREE.PlaneGeometry(500, 500),
+      new THREE.MeshStandardMaterial({ color: 0x1e6091 })
+    );
+    water.rotation.x = -Math.PI / 2;
+    water.position.y = -0.5;
+    scene.add(water);
+
+    // Main Island Ground
+    const ground = new THREE.Mesh(
+      new THREE.BoxGeometry(110, 1, 110),
+      new THREE.MeshStandardMaterial({ color: 0x558b2f })
+    );
+    ground.position.y = -0.4;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Helper to build crates/bunkers
+    const obstacles = [];
+    function addBox(x, y, z, w, h, d, color) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshStandardMaterial({ color })
+      );
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      obstacles.push(mesh);
+    }
+
+    // Add cover walls & watchtower blocks across the island
+    addBox(0, 1.5, 0, 8, 3, 2, 0x7f8c8d);     // Center Bridge/Wall
+    addBox(-15, 1.5, 12, 4, 3, 4, 0x8d6e63);  // Bunker Crate
+    addBox(15, 1.5, -12, 4, 3, 4, 0x8d6e63);  // Bunker Crate
+    addBox(0, 4, -25, 10, 8, 6, 0x607d8b);    // Raven Hill Fortress
+
+    // Capture Point Flags (Blue = Eagle, White = Neutral, Red = Raven)
+    function createFlag(x, z, color) {
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.15, 0.15, 8),
+        new THREE.MeshStandardMaterial({ color: 0x333333 })
+      );
+      pole.position.set(x, 4, z);
+      scene.add(pole);
+
+      const banner = new THREE.Mesh(
+        new THREE.BoxGeometry(2.5, 1.4, 0.1),
+        new THREE.MeshStandardMaterial({ color })
+      );
+      banner.position.set(x + 1.25, 7, z);
+      scene.add(banner);
+    }
+    createFlag(0, 35, 0x1565c0);   // Eagle Base Flag (Blue)
+    createFlag(0, 0, 0xffffff);    // Center Island Flag (Neutral)
+    createFlag(0, -35, 0xc62828);  // Raven Base Flag (Red)
+
+    // 4. FIRST-PERSON WEAPON VIEWMODEL
+    const gun = new THREE.Mesh(
+      new THREE.BoxGeometry(0.15, 0.18, 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x222222 })
+    );
+    gun.position.set(0.3, -0.25, -0.5);
+    camera.add(gun);
+    scene.add(camera);
+
+    // 5. FPS CONTROLS & MOVEMENT
+    const controls = new PointerLockControls(camera, document.body);
+    const instructions = document.getElementById('instructions');
+    instructions.addEventListener('click', () => controls.lock());
+    controls.addEventListener('lock', () => instructions.style.display = 'none');
+    controls.addEventListener('unlock', () => instructions.style.display = 'flex');
+
+    const keys = {};
+    document.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'KeyR') reload();
+    });
+    document.addEventListener('keyup', (e) => keys[e.code] = false);
+
+    let velocityY = 0;
+    let canJump = true;
+
+    // 6. SHOOTING & BULLET PHYSICS
+    let ammo = 30;
+    const bullets = [];
+    const ammoDisplay = document.getElementById('ammo');
+
+    function reload() {
+      ammo = 30;
+      ammoDisplay.textContent = ammo;
+    }
+
+    document.addEventListener('mousedown', (e) => {
+      if (!controls.isLocked || e.button !== 0 || ammo <= 0) return;
+
+      ammo--;
+      ammoDisplay.textContent = ammo;
+
+      // Gun recoil kick
+      gun.position.z = -0.38;
+
+      // Spawn tracer bullet
+      const bullet = new THREE.Mesh(
+        new THREE.SphereGeometry(0.08),
+        new THREE.MeshBasicMaterial({ color: 0xffeb3b })
+      );
+      bullet.position.copy(camera.position);
+
+      const dir = new THREE.Vector3();
+      camera.getWorldDirection(dir);
+      bullet.userData.velocity = dir.multiplyScalar(120); // Bullet speed
+      bullets.push(bullet);
+      scene.add(bullet);
+    });
+
+    // 7. MAIN GAME LOOP
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.1);
+
+      if (controls.isLocked) {
+        const speed = keys['ShiftLeft'] ? 18 : 10;
+        if (keys['KeyW']) controls.moveForward(speed * dt);
+        if (keys['KeyS']) controls.moveForward(-speed * dt);
+        if (keys['KeyA']) controls.moveRight(-speed * dt);
+        if (keys['KeyD']) controls.moveRight(speed * dt);
+
+        if (keys['Space'] && canJump) {
+          velocityY = 9;
+          canJump = false;
+        }
+
+        // Gravity
+        velocityY -= 22 * dt;
+        camera.position.y += velocityY * dt;
+        if (camera.position.y <= 2) {
+          camera.position.y = 2;
+          velocityY = 0;
+          canJump = true;
+        }
+      }
+
+      // Recover gun recoil
+      gun.position.z += (-0.5 - gun.position.z) * 15 * dt;
+
+      // Update bullets & bullet drop
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.userData.velocity.y -= 9.8 * dt; // Gravity bullet drop
+        b.position.addScaledVector(b.userData.velocity, dt);
+
+        if (b.position.y < -2 || b.position.length() > 300) {
+          scene.remove(b);
+          bullets.splice(i, 1);
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
