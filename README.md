@@ -7,6 +7,8 @@ A large-scale, single-player battlefield shooter that runs entirely in the brows
 ![Deploy screen](docs/screenshot-menu.jpg)
 ![Battlefield](docs/screenshot-game.jpg)
 ![Assault boat](docs/screenshot-boats.jpg)
+![Jet over the valley](docs/screenshot-jet.jpg)
+![Capital ship](docs/screenshot-naval.jpg)
 
 ## What this is
 
