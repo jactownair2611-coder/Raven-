@@ -22,11 +22,12 @@ index.html
               ├── game/cover.js     destructible cover pieces and their manager
               ├── game/vehicles.js  vehicles, crew seats and their manager
               ├── game/match.js     tickets, capture, spawning, waves
-              ├── game/player.js    first-person controller
-              └── game/bots.js      AI soldiers
+              ├── game/commander.js team battle plan: four squads per army
+              ├── game/player.js    first-person controller, flight and parachute
+              └── game/bots.js      AI soldiers, vehicle crews, pilots and captains
 ```
 
-`Game.update(dt)` runs a fixed order every frame: player, bots, vehicles, effects, match rules, scenery animation, ammo bags and charges, audio listener, shadow focus, HUD. Rendering happens once at the end of the loop.
+`Game.update(dt)` runs a fixed order every frame: player, commanders, bots, vehicles, effects, match rules, scenery animation, ammo bags and charges, audio listener, shadow focus, HUD. Rendering happens once at the end of the loop.
 
 ## Terrain
 
@@ -73,6 +74,23 @@ vehicle when their objective is more than 80 m away, hide their infantry model w
 and leave the seat when the hull is destroyed, the vehicle is parked at the objective, or it
 has been stuck for a few seconds. A boat seats a driver and a gunner, floats on idle, bobs and
 rolls while moving, and scrubs speed when it runs aground.
+
+## Command, air and sea
+
+`game/commander.js` runs one `Commander` per team. Every few seconds it re-plans four squad
+slots as `attack`, `defend` or `regroup`, scores the flags worth taking from the squad centroid,
+and marks threatened friendly flags for one squad to plug. `Match.objectiveFor()` asks the
+commander first, so both armies execute the same kind of order; the generic lane logic is only a
+fallback. Squadmates follow their lowest-index member and the leader holds position while
+stragglers catch up, which keeps a push together instead of stringing it out.
+
+`vehicles.js` also builds jets and capital ships. A jet has a take-off roll, a bank-to-turn
+flight model (roll drives yaw), stall sink, ridge avoidance and a terrain crash check; `Game`
+keeps it in a locked chase camera and `F` bails the player out under a parachute. Ships —
+carrier 5200 hp, cruiser 3200, frigate 2200 — steer with bow probes into deep water, fire a
+main gun and a secondary, and run `updateAA()` against aircraft. Both teams board ships and
+jets through `VehicleManager.seedCrews()` and `maintainCrews()` so respawned hulls get a crew
+without losing infantry that is already in contact.
 
 ## Mods
 

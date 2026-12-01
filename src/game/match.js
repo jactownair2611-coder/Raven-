@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, rand, pick } from '../core/math.js';
 import { Bot } from './bots.js';
+import { Commanders } from './commander.js';
 
 export class Match {
   constructor(game, config) {
@@ -36,11 +37,16 @@ export class Match {
     for (let i = 0; i < perTeam; i++) {
       for (const team of ['eagle', 'raven']) {
         const bot = new Bot(g, team, g.bots.length + 1);
+        // Four squads per army, filled in order, so each squad has a leader,
+        // followers and a shared order from its own commander.
+        bot.squad = i % 4;
         g.bots.push(bot);
         const sp = this.spawnPointFor(team);
         bot.spawnAt(sp);
       }
     }
+    g.commanders = new Commanders(g);
+    g.vehicleManager?.seedCrews(g.bots);
 
     if (this.mode === 'survival') {
       this.tickets.raven = 9999;
@@ -113,6 +119,15 @@ export class Match {
     }
     if (this.order.type === 'follow' && bot.team === 'eagle' && bot.squad === 0) {
       return { x: g.player.pos.x, z: g.player.pos.z, radius: 4 };
+    }
+
+    // The team commander's squad order outranks the generic lane logic. Both
+    // armies run the same commander, so enemy squads attack, defend, regroup
+    // and use transport exactly like friendly ones.
+    const cmd = g.commanders?.for(bot.team);
+    if (cmd) {
+      const order = cmd.orderFor(bot);
+      if (order) return order;
     }
 
     const flags = g.world.flags;

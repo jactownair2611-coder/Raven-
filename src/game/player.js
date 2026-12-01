@@ -38,6 +38,7 @@ export class Player {
     this.sway = new THREE.Vector2();
     this.bob = 0;
     this.inVehicle = null;
+    this.parachute = 0;
     this.swimming = false;
     this.wading = false;
     this.holdBreath = 0;
@@ -153,6 +154,8 @@ export class Player {
     this.stance = 'stand';
     this.ads = 0;
     this.reloadT = 0;
+    this.parachute = 0;
+    this.swimming = false;
     this.it = 0;
     for (const s of this.slots) {
       if (!s.def.gear) { s.ammo = s.def.mag; s.reserve = s.def.mag * (s.def.reserveMult || 4); }
@@ -309,12 +312,18 @@ export class Player {
       }
     } else {
       // Gravity, jumping, fall damage.
-      if (input.down('Space') && this.pos.y <= gh + 0.05 && this.stamina > 8) {
+      if (input.down('Space') && this.pos.y <= gh + 0.05 && this.stamina > 8 && !this.parachute) {
         this.vel.y = 5.4;
         this.stamina -= 6;
         this.game.audio.footstep(g.terrain.surfaceAt(this.pos.x, this.pos.z), this.pos);
       }
       this.vel.y -= 22 * dt;
+      if (this.parachute && this.pos.y > gh + 0.4) {
+        // Canopy keeps the descent slow and drifts with your input.
+        this.vel.y = damp(this.vel.y, -4.4, 2.4, dt);
+        this.vel.x = damp(this.vel.x, mx * 3.2, 1.4, dt);
+        this.vel.z = damp(this.vel.z, mz * 3.2, 1.4, dt);
+      }
       this.pos.y += this.vel.y * dt;
       if (this.pos.y <= gh) {
         if (this.vel.y < -9) {
@@ -323,6 +332,7 @@ export class Player {
         }
         this.pos.y = gh;
         this.vel.y = 0;
+        this.parachute = 0;
       }
     }
 
@@ -604,8 +614,27 @@ export class Player {
     this.gunGroup.visible = false;
     this.muzzleLight.intensity = 0;
 
-    const dist = v.type === 'tank' ? 15 : v.type === 'heli' ? 20 : v.type === 'boat' ? 13 : 11;
-    const height = v.type === 'heli' ? 4.2 : v.type === 'tank' ? 4.0 : v.type === 'boat' ? 3.0 : 2.7;
+    if (v.type === 'plane') {
+      // Locked chase cam: the aircraft's own attitude, not the mouse, drives it.
+      const back = new THREE.Vector3(-Math.sin(v.yaw), 0, -Math.cos(v.yaw));
+      cam.rotation.order = 'YXZ';
+      cam.position.copy(v.pos).addScaledVector(back, -21);
+      cam.position.y += 5.2;
+      cam.rotation.set(v.pitch * 0.55, v.yaw, -v.roll * 0.55);
+      const floorY = Math.max(g.terrain.height(cam.position.x, cam.position.z) + 1.4,
+        g.terrain.waterY > -30 ? g.terrain.waterY + 1.4 : -100);
+      if (cam.position.y < floorY) cam.position.y = floorY;
+      if (Math.abs(cam.fov - 82) > 0.05) { cam.fov = damp(cam.fov, 82, 10, dt); cam.updateProjectionMatrix(); }
+      this.viewKick.set(0, 0, 0);
+      this.kickRot.set(0, 0);
+      return;
+    }
+
+    const ship = v.type === 'carrier' || v.type === 'cruiser' || v.type === 'frigate';
+    const dist = ship ? (v.type === 'carrier' ? 62 : v.type === 'cruiser' ? 38 : 28)
+      : v.type === 'tank' ? 15 : v.type === 'heli' ? 20 : v.type === 'boat' ? 13 : 11;
+    const height = ship ? (v.type === 'carrier' ? 26 : v.type === 'cruiser' ? 18 : 14)
+      : v.type === 'heli' ? 4.2 : v.type === 'tank' ? 4.0 : v.type === 'boat' ? 3.0 : 2.7;
 
     cam.rotation.order = 'YXZ';
     cam.rotation.set(this.pitch, this.yaw, 0);

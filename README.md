@@ -19,6 +19,8 @@ This is an original, from-scratch fan project inspired by Ravenfield: the same b
 - **Destructible cover** — sandbag walls, concrete barriers, crates, fuel drums and stone walls are built around objectives, block bullets and line of sight, and break apart under fire or explosions (drums cook off)
 - **Bots that crew vehicles** — AI soldiers board tanks, jeeps, boats and helicopters, drive them to objectives, man the turret and bail out when the hull is destroyed or the ride is parked
 - **Swimming and boats** — soldiers swim at the surface, dive with C, climb out onto steep banks, and use fast assault boats to cross water; bots do all of this too
+- **Two commanders, four squads each** — every army runs the same battle plan: squads get attack, defend or regroup orders, pick their own objectives, hold the line when a flag is threatened, and wait for stragglers so pushes arrive together
+- **Jets and capital ships** — bot pilots fly jets on strafing and bombing runs; an aircraft carrier, cruisers and frigates spawn on open water with main guns, CIWS and anti-air fire, and both teams crew them. Bail out of a jet and a parachute opens
 - **Navigation grid AI** — bots plan real A* routes around lakes, cliffs and steep ridges instead of grinding along a shoreline, so pushes reach objectives from any map layout
 - **Vehicle chase camera** — riding a tank, jeep, boat or helicopter switches to a third-person camera that still looks wherever the mouse moves, and weapon slots stay usable in the seat
 - **JSON mods** — maps and weapons are loadable from `mods/*.json` with a schema-checked loader; see [MODDING.md](MODDING.md)
@@ -50,11 +52,12 @@ This is an original, from-scratch fan project inspired by Ravenfield: the same b
 | G | Throw selected gear |
 | V | Melee |
 | F | Enter or exit vehicle |
+| G (in a jet) | Drop a bomb |
 | M | Tactical map |
 | Tab | Scoreboard |
 | Esc | Pause |
 
-Swimming: hold Shift to sprint-swim, C to dive, Space to rise. In a vehicle the same mouse look applies, 1-3 switch weapons and F gets out. If you die, the death screen has a Redeploy button.
+Swimming: hold Shift to sprint-swim, C to dive, Space to rise. In a vehicle the same mouse look applies, 1-3 switch weapons and F gets out. In a jet: W/S throttle, A/D roll, Space/Shift pitch, G bombs; F bails out with a parachute. If you die, the death screen has a Redeploy button.
 
 ## Running locally
 

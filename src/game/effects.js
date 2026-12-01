@@ -263,8 +263,9 @@ export class Effects {
         // Vehicles.
         for (const v of game.vehicles) {
           if (!v.alive || v.team === b.team) continue;
-          if (sphereHit(b.prev, b.pos, v.pos, v.radius)) {
-            game.damageVehicle(v, b.damage * 0.55, b.team, b.owner);
+          const hits = v.hitSegment ? v.hitSegment(b.prev, b.pos) : sphereHit(b.prev, b.pos, v.pos, v.radius);
+          if (hits) {
+            game.damageVehicle(v, b.damage * (b.antiAir ? 1 : 0.55), b.team, b.owner);
             this.impact(b.pos.clone(), new THREE.Vector3(0, 1, 0), 'metal');
             hit = true; break;
           }

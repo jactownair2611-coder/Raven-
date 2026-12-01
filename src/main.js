@@ -118,6 +118,7 @@ class Game {
     this.vehicles = this.vehicleManager.spawn(this.map, this.world.flags);
 
     this.bots = [];
+    this.commanders = null;
     this.match = new Match(this, {
       mode: config.mode,
       tickets: config.mode === 'skirmish' ? Math.max(80, Math.round(config.tickets * 0.6)) : config.tickets,
@@ -168,6 +169,7 @@ class Game {
     if (this.vehicleManager) { this.vehicleManager.clear(); this.vehicleManager = null; }
     for (const b of this.bots) b.dispose();
     this.bots = [];
+    this.commanders = null;
     for (const bag of this.bags) this.scene.remove(bag.mesh);
     this.bags = [];
     for (const c of this.charges) this.scene.remove(c.mesh);
@@ -199,6 +201,7 @@ class Game {
 
     p.update(dt);
 
+    this.commanders?.update(dt);
     for (const b of this.bots) b.update(dt);
     for (const v of this.vehicles) v.update(dt);
     this.effects.update(dt);
@@ -307,6 +310,8 @@ class Game {
 
     for (const v of this.vehicles) {
       if (!v.alive) continue;
+      // Blasts do not wreck friendly hulls, including the one that dropped them.
+      if (team && v.team === team && v.driver !== owner && v.gunner !== owner) continue;
       const d = v.pos.distanceTo(pos);
       if (d < radius + v.radius) {
         this.damageVehicle(v, damage * (1 - d / (radius + v.radius)) * 1.2, team, owner);
@@ -330,9 +335,11 @@ class Game {
     p.yaw = v.yaw;
     p.pitch = -0.06;
     p.swimming = false;
+    p.parachute = 0;
     v.team = 'eagle';
     p.pos.copy(v.pos);
     this.hud.toast(displaced ? `Took the ${v.type.toUpperCase()}` : `Entered ${v.type.toUpperCase()}`);
+    if (v.type === 'plane') this.hud.toast('W/S throttle · A/D roll · Space/Shift pitch · G bomb', 'eagle');
     this.audio.click();
     this.hud.refreshWeapon();
   }
@@ -345,8 +352,16 @@ class Game {
     const out = v.pos.clone().add(side);
     const ground = this.terrain.height(out.x, out.z);
     p.pos.copy(out);
-    // Stepping off a boat drops you into the water, so start swimming properly.
-    if (this.terrain.waterY > -30 && ground < this.terrain.waterY - 1.0) {
+    // Bailing out of an aircraft deploys a canopy instead of dropping you.
+    if (v.type === 'plane' && v.pos.y > this.terrain.height(v.pos.x, v.pos.z) + 9) {
+      p.pos.copy(v.pos).setY(v.pos.y - 2);
+      p.parachute = 1;
+      p.vel.set(0, -2, 0);
+      p.swimming = false;
+      p.hp = Math.max(1, p.hp);
+      this.hud.toast('Parachute deployed');
+    } else if (this.terrain.waterY > -30 && ground < this.terrain.waterY - 1.0) {
+      // Stepping off a boat drops you into the water, so start swimming properly.
       p.pos.y = this.terrain.waterY - 0.55;
       p.swimming = true;
     } else {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, rand, shortestAngle, damp, angleTowards } from '../core/math.js';
 import { Soldier } from './soldier.js';
 import { WEAPONS } from './weapons.js';
+import { isShip } from './vehicles.js';
 
 const ROLE_WEAPONS = ['m4', 'ak12', 'hk416', 'scar', 'mp5', 'm60', 'svd'];
 
@@ -110,6 +111,8 @@ export class Bot {
     this.blocked = 0;
     this.detourT = 0;
     this.crouch = 0;
+    this.waitT = 0;
+    this.rallyKey = null;
   }
 
   update(dt) {
@@ -144,6 +147,19 @@ export class Bot {
       this.acquire();
     }
 
+    // Squad cohesion: stragglers close up on their leader unless they are in a
+    // firefight, so squads arrive together instead of trickling in one by one.
+    const cmd = g.commanders?.for(this.team);
+    if (cmd && !this.visibleTargetNow() && cmd.shouldRally(this)) {
+      const rally = cmd.rallyPoint(this);
+      if (rally) {
+        const key = `${Math.round(rally.x / 6)},${Math.round(rally.z / 6)}`;
+        if (this.rallyKey !== key) { this.rallyKey = key; this.goal = rally; this.goalOffset = null; }
+      }
+    } else {
+      this.rallyKey = null;
+    }
+
     // Commit to an objective until we arrive or the clock runs out.
     const goalDist = this.goal ? Math.hypot(this.goal.x - this.pos.x, this.goal.z - this.pos.z) : Infinity;
     const arrived = this.goal && goalDist < (this.goal.radius || 6) * 0.9;
@@ -156,7 +172,10 @@ export class Bot {
     this.detourT = Math.max(0, this.detourT - dt);
     this.routeT -= dt;
 
-    const visible = this.target && this.los && this.targetDist < this.engageRange();
+    // A swimming soldier keeps swimming for the shore: treading water to trade
+    // shots leaves whole squads floating in the middle of a lake.
+    const visible = this.target && this.los && this.targetDist < this.engageRange()
+      && (!this.swimming || this.targetDist < 20);
     const desired = new THREE.Vector3();
     let moveSpeed = 0;
     let desiredYaw = this.faceYaw;
@@ -220,7 +239,7 @@ export class Bot {
       if (ride) {
         const dx = ride.pos.x - this.pos.x, dz = ride.pos.z - this.pos.z;
         const d = Math.hypot(dx, dz);
-        if (d < 3.6) { this.boardVehicle(ride, this.mount.seat); return; }
+        if (d < 4.6) { this.boardVehicle(ride, this.mount.seat); return; }
         desired.set(dx, 0, dz).normalize();
         moveSpeed = 6.0;
         desiredYaw = Math.atan2(dx, dz);
@@ -259,6 +278,17 @@ export class Bot {
         } else {
           desiredYaw = this.scanYaw(dt);
         }
+        // The squad leader waits at the objective for the rest of the squad,
+        // but only for a few seconds so a straggler cannot stall the push.
+        if (moveSpeed > 0 && d < 22 && cmd && cmd.squadWaiting(this)) {
+          this.waitT = (this.waitT || 0) + dt;
+          if (this.waitT < 6) {
+            moveSpeed = 0;
+            desiredYaw = this.scanYaw(dt);
+          }
+        } else {
+          this.waitT = 0;
+        }
       } else {
         desiredYaw = this.scanYaw(dt);
       }
@@ -279,7 +309,7 @@ export class Bot {
     const hasWater = waterY > -30;
     const ghHere = g.terrain.height(this.pos.x, this.pos.z);
     this.swimming = hasWater && ghHere < waterY - 1.15;
-    if (this.swimming) moveSpeed = Math.min(moveSpeed || 3.6, 4.2);
+    if (this.swimming) moveSpeed = Math.min(moveSpeed || 3.6, 5.4);
 
     if (moveSpeed > 0.1) {
       const nx = this.pos.x + desired.x * moveSpeed * dt;
@@ -288,8 +318,9 @@ export class Bot {
       const wading = hasWater && gh < waterY - 0.3;
       // Climbing out of the water: banks are steep, so ignore the slope limit
       // while the body is still below the waterline.
-      const climbingOut = this.swimming && gh > waterY - 1.2 && gh - this.pos.y < 1.9;
-      if (wading || climbingOut || (gh > waterY - 0.2 && g.terrain.slope(nx, nz) < 0.62)) {
+      const climbingOut = this.swimming && gh > waterY - 1.4 && gh - this.pos.y < 3.4;
+      const descending = gh < ghHere - 0.15;
+      if (wading || climbingOut || descending || (gh > waterY - 0.2 && g.terrain.slope(nx, nz) < 0.62)) {
         this.pos.x = clamp(nx, -g.terrain.half + 10, g.terrain.half - 10);
         this.pos.z = clamp(nz, -g.terrain.half + 10, g.terrain.half - 10);
         this.blocked = Math.max(0, this.blocked - dt * 2);
@@ -434,8 +465,17 @@ export class Bot {
   thinkVehicle(dt) {
     const g = this.game;
     this.mountCd -= dt;
-    if (this.mountCd > 0) return;
-    this.mountCd = rand(7, 3);
+    if (this.mountCd > 0) {
+      // Give up on a vehicle we have been walking to for too long.
+      if (this.mount && (this.mountT = (this.mountT || 0) + dt) > 30) {
+        this.mount = null;
+        this.mountT = 0;
+        this.mountCd = rand(22, 14);
+      }
+      return;
+    }
+    this.mountT = 0;
+    this.mountCd = rand(15, 10);
     if (!g.vehicleManager) return;
     const goal = this.goal || g.match?.objectiveFor(this);
     if (!goal) { this.mount = null; return; }
@@ -445,14 +485,24 @@ export class Bot {
 
     // Boats first: swimming is slow, so a boat across open water is worth the detour.
     if (crossing && !this.swimming) {
-      const boat = g.vehicleManager.findBoat(this, 260);
-      if (boat) { this.mount = boat; return; }
+      const seeking = g.bots.filter((b) => b.alive && b.team === this.team && b.mount && b.mount.vehicle.type === 'boat').length;
+      if (seeking < 4) {
+        const boat = g.vehicleManager.findBoat(this, 260);
+        if (boat) { this.mount = boat; this.mountT = 0; return; }
+      }
+      this.mount = null;
+      return;
     }
     if (crossing) { this.mount = null; return; }
-    if (this.target && this.targetDist < 55) { this.mount = null; return; }
-    if (gd < 80) { this.mount = null; return; }
+    if (this.target && this.targetDist < 70) { this.mount = null; return; }
+    if (gd < 150) { this.mount = null; return; }
+    // Keep most of the team on foot: a handful of vehicles is enough, and a
+    // whole squad walking to a jeep leaves the flags uncovered.
+    const heading = g.bots.filter((b) => b.alive && b.team === this.team && b.mount).length;
+    if (heading >= 3) { this.mount = null; return; }
     if (g.vehicleManager.countCrewed(this.team) >= 3) { this.mount = null; return; }
-    this.mount = g.vehicleManager.claimFor(this);
+    this.mount = g.vehicleManager.claimFor(this, 60);
+    this.mountT = 0;
   }
 
   // True when a straight line to the goal crosses deep water.
@@ -473,7 +523,8 @@ export class Bot {
   }
 
   boardVehicle(vehicle, seat) {
-    if (!vehicle || !vehicle.board(this, seat)) { this.mount = null; return; }
+    if (!vehicle || !vehicle.board(this, seat)) { this.mount = null; this.mountCd = rand(5, 2); return; }
+    this.mountT = 0;
     if (vehicle.team === 'neutral') vehicle.team = this.team;
     this.vehicle = vehicle;
     this.seat = seat;
@@ -515,6 +566,16 @@ export class Bot {
       this.acquire();
     }
 
+    // A ship or an aircraft in flight is not a place to step out of.
+    if (isShip(v.type)) {
+      this.think = rand(0.4, 0.22);
+      return;
+    }
+    if (v.type === 'plane') {
+      if (!v.airborne && Math.abs(v.speed) < 3 && this.seat !== 'driver') this.leaveVehicle(false);
+      return;
+    }
+
     // Passengers step out when the ride is parked or has no driver left.
     if (this.seat !== 'driver') {
       const gd2 = this.goal ? Math.hypot(this.goal.x - v.pos.x, this.goal.z - v.pos.z) : 999;
@@ -528,7 +589,7 @@ export class Bot {
 
     // A ground vehicle that has been pinned for a while (shoreline, cliff, wreck)
     // is useless: get out and walk instead of riding it forever.
-    if (v.type !== 'boat' && v.type !== 'heli' && this.seat === 'driver') {
+    if (!isShip(v.type) && v.type !== 'boat' && v.type !== 'heli' && v.type !== 'plane' && this.seat === 'driver') {
       const moving = Math.abs(v.speed) > 1.1;
       this.vehStuckT = moving ? 0 : (this.vehStuckT || 0) + dt;
       const goal = this.goal;
@@ -578,6 +639,9 @@ export class Bot {
     const ctl = { throttle: 0, steer: 0, lift: 0 };
     this.stuckT = this.stuckT || 0;
     this.reverseT = this.reverseT || 0;
+
+    if (v.type === 'plane') return this.planeDrive(v, dt, ctl);
+    if (isShip(v.type)) return this.shipDrive(v, dt, ctl);
 
     if (this.reverseT > 0) {
       this.reverseT -= dt;
@@ -653,6 +717,81 @@ export class Bot {
     return ctl;
   }
 
+  // Fighter-bomber pilot: cruise above the battlefield, roll onto the target,
+  // strafe with the cannon and drop when it is under the nose.
+  planeDrive(v, dt, ctl) {
+    const g = this.game;
+    const t = g.terrain;
+    const goal = this.goal || g.match?.objectiveFor(this);
+    const foe = this.target && this.target !== g.player ? this.target : this.target;
+    let tx, tz;
+    if (foe && foe.pos) { tx = foe.pos.x; tz = foe.pos.z; }
+    else if (goal) { tx = goal.x; tz = goal.z; }
+    else { tx = 0; tz = 0; }
+
+    const floor = Math.max(t.height(v.pos.x, v.pos.z), t.waterY > -30 ? t.waterY : -50);
+    const cruise = floor + 55;
+    const dx = tx - v.pos.x, dz = tz - v.pos.z;
+    const d = Math.hypot(dx, dz);
+    const want = Math.atan2(-dx, -dz);
+    const err = shortestAngle(v.yaw, want);
+
+    ctl.throttle = d > 160 ? 1 : 0.55;
+    ctl.steer = clamp(err * 1.5 - v.roll * 0.85, -1, 1);
+    ctl.lift = clamp((cruise - v.pos.y) * 0.03, -0.55, 0.6);
+
+    // Pull up over ridgelines and never fly into a mountainside.
+    const ax = v.pos.x - Math.sin(v.yaw) * 75;
+    const az = v.pos.z - Math.cos(v.yaw) * 75;
+    if (t.height(ax, az) + 24 > v.pos.y) ctl.lift = 0.85;
+
+    if (foe && d < 95) {
+      // Over the target: shallow dive, bomb release, then climb away.
+      ctl.lift = clamp((t.height(tx, tz) + 16 - v.pos.y) * 0.04, -0.75, 0.2);
+      if (v.bombCd <= 0 && v.pos.y > t.height(tx, tz) + 14) v.dropBomb();
+      if (d < 60) ctl.steer = clamp(err * 1.2 + 0.5, -1, 1);
+    }
+    return ctl;
+  }
+
+  // Capital-ship captain: close to naval-gun range, then steer broadside so the
+  // main battery can bear, and never run the bow onto a shoreline.
+  shipDrive(v, dt, ctl) {
+    const g = this.game;
+    const goal = this.goal || g.match?.objectiveFor(this);
+    let tx = 0, tz = 0, d = 0;
+    let foeShip = null, fd = 520;
+    for (const o of g.vehicles) {
+      if (o === v || !o.alive || o.team === v.team || !isShip(o.type)) continue;
+      const od = o.pos.distanceTo(v.pos);
+      if (od < fd) { fd = od; foeShip = o; }
+    }
+    if (foeShip) { tx = foeShip.pos.x; tz = foeShip.pos.z; d = fd; }
+    else if (goal) {
+      // Sail to the water off the objective rather than beaching on it.
+      const shore = this.shoreNear(goal);
+      tx = shore ? shore.x : goal.x;
+      tz = shore ? shore.z : goal.z;
+      d = Math.hypot(tx - v.pos.x, tz - v.pos.z);
+    } else { tx = 0; tz = 0; d = Math.hypot(tx, tz); }
+
+    if (foeShip && d < 220) {
+      // Broadside: turn across the target's bearing instead of closing further.
+      const bearing = Math.atan2(-(tx - v.pos.x), -(tz - v.pos.z));
+      const side = shortestAngle(v.yaw, bearing);
+      const want = bearing + (side >= 0 ? 1.35 : -1.35);
+      ctl.steer = clamp(shortestAngle(v.yaw, want) * 1.1, -1, 1);
+      ctl.throttle = d < 150 ? 0.15 : 0.4;
+      return ctl;
+    }
+
+    const want = Math.atan2(-(tx - v.pos.x), -(tz - v.pos.z));
+    const err = shortestAngle(v.yaw, want);
+    ctl.steer = Math.abs(err) > 0.05 ? clamp(err * 1.2, -1, 1) : 0;
+    ctl.throttle = d > 260 ? 0.9 : d > 150 ? 0.6 : 0.15;
+    return ctl;
+  }
+
   // A navigable water point close to a land objective, used as the boat's landing.
   shoreNear(goal) {
     const t = this.game.terrain;
@@ -671,18 +810,21 @@ export class Bot {
     const g = this.game;
     const t = this.target;
     if (!t || (t !== g.player && !t.alive)) return null;
+    const isVeh = !!t.type && t.pos && !t.soldier;
     const tpos = t === g.player
       ? t.eyePos().add(new THREE.Vector3(0, -0.3, 0))
-      : t.pos.clone().setY(t.pos.y + 1.15);
-    const muzzle = v.seat === 'gunner' || v.type === 'tank'
+      : t.pos.clone().setY(t.pos.y + (isVeh ? (isShip(t.type) ? 5 : 1) : 1.15));
+    const muzzle = v.seat === 'gunner' || v.type === 'tank' || isShip(v.type)
       ? v.muzzleWorld()
       : v.pos.clone().setY(v.pos.y + 1.9);
     const dist = muzzle.distanceTo(tpos);
-    if (dist > 210) return null;
-    if (!g.terrain.lineOfSight(muzzle, tpos, 2)) return null;
+    const reach = isShip(v.type) ? 460 : v.type === 'plane' ? 170 : 210;
+    if (dist > reach) return null;
+    // Aircraft look down from altitude; ground cover does not break that line.
+    if (!(v.type === 'plane') && !g.terrain.lineOfSight(muzzle, tpos, 2)) return null;
 
     const dir = tpos.sub(muzzle).normalize();
-    const speed = v.type === 'tank' ? 320 : 800;
+    const speed = v.type === 'tank' ? 320 : isShip(v.type) ? 280 : 800;
     const drop = (dist * dist * 9.81) / (2 * speed * speed);
     dir.y += drop;
     const err = (0.002 + dist * 0.00009) * (1.6 - this.skill) * (v.speed > 4 ? 1.6 : 1);
@@ -696,6 +838,22 @@ export class Bot {
     if (v.type === 'tank' && v.seat === 'gunner') {
       if (ready && dist > 16) { out.fireMain = true; this.fireCd = rand(4.4, 2.9); }
       else if (ready && dist < 90) { out.fireMG = true; this.fireCd = rand(0.5, 0.22); }
+    } else if (isShip(v.type)) {
+      const air = t.type === 'plane' || t.type === 'heli';
+      // A 13-inch turret is not an anti-aircraft weapon: ships answer aircraft
+      // with their secondary battery and leave the main gun for hulls.
+      if (ready && v.type !== 'carrier' && !air) {
+        out.fireMain = true;
+        this.fireCd = rand(v.type === 'cruiser' ? 6.5 : 4.2, v.type === 'cruiser' ? 4.5 : 2.8);
+      }
+      if (ready && (air || dist < 260)) {
+        out.fireMG = v.type === 'carrier' || air;
+        if (air) this.fireCd = rand(0.9, 0.45);
+      }
+    } else if (v.type === 'plane' && ready) {
+      out.fireMain = dist < 170;
+      if (dist < 110 && Math.random() < 0.3) v.dropBomb();
+      this.fireCd = rand(0.5, 0.18);
     } else if (ready) {
       out.fireMain = true;
       this.fireCd = rand(1.4, 0.5);
@@ -744,6 +902,19 @@ export class Bot {
     }
     const p = g.player;
     if (!p.dead && p.team !== this.team) consider(p, true);
+
+    // Aircrew and sailors also hunt hulls and aircraft, not just infantry.
+    const veh = this.vehicle;
+    if (veh && (veh.type === 'plane' || isShip(veh.type))) {
+      for (const v of g.vehicles) {
+        if (!v.alive || v === veh || v.team === this.team) continue;
+        const d = this.pos.distanceTo(v.pos);
+        if (d > (veh.type === 'plane' ? 420 : 500)) continue;
+        if (d > 30 && !g.terrain.lineOfSight(this.eye, v.pos.clone().setY(v.pos.y + 4), 6)) continue;
+        const score = d * (isShip(v.type) ? 0.8 : 0.95);
+        if (score < bestScore) { best = v; bestScore = score; }
+      }
+    }
 
     if (best) {
       if (best !== this.target) {
