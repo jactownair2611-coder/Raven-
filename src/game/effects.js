@@ -236,6 +236,12 @@ export class Effects {
           break;
         }
 
+        // Destructible cover.
+        if (game.cover?.hitSegment(b.prev, b.pos, b.damage, { weapon: b.weapon })) {
+          hit = true;
+          break;
+        }
+
         // Soldiers.
         for (const bot of game.bots) {
           if (!bot.alive || bot.team === b.team) continue;

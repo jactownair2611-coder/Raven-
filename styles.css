@@ -405,3 +405,10 @@ input[type=range]::-webkit-slider-thumb {
   #killfeed { width: 200px; font-size: 11px; }
   .class-list { grid-template-columns: repeat(3, 1fr); }
 }
+
+.modaline {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding-top: 2px;
+}

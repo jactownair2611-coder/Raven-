@@ -23,6 +23,44 @@ export class Menu {
     this.build();
   }
 
+  refreshMods(mods) {
+    const $ = (id) => this.root.querySelector('#' + id);
+    const list = $('mapList');
+    if (!list) return;
+    if (!MAPS.some((m) => m.id === this.selectedMap)) this.selectedMap = MAPS[0].id;
+    list.innerHTML = MAPS.map((m, i) => `
+      <div class="map-item ${m.id === this.selectedMap ? 'sel' : ''}" data-map="${m.id}">
+        <span class="idx">${String(i + 1).padStart(2, '0')}</span>
+        <span class="nm">${m.name}</span>
+        <span class="meta">${Math.round(m.halfSize * 2)} m</span>
+      </div>`).join('');
+    $('mapName').textContent = (MAPS.find((m) => m.id === this.selectedMap) || MAPS[0]).name;
+
+    const fill = (id, items) => {
+      const el = $(id);
+      if (!el) return;
+      const current = el.value;
+      el.innerHTML = items.map((w) => `<option value="${w.id}">${w.name}</option>`).join('');
+      if ([...el.options].some((o) => o.value === current)) el.value = current;
+    };
+    fill('primarySel', PRIMARY_CHOICES);
+    fill('secondarySel', SECONDARY_CHOICES);
+    fill('gearSel', GEAR_CHOICES);
+
+    const badge = $('modBadge');
+    if (badge) {
+      const n = mods ? mods.maps.length + mods.weapons.length : 0;
+      if (!mods || !n && !mods.errors.length) {
+        badge.textContent = 'No mod packs loaded · add JSON packs in /mods';
+      } else {
+        const bits = [];
+        if (mods.maps.length) bits.push(`${mods.maps.length} map${mods.maps.length > 1 ? 's' : ''}`);
+        if (mods.weapons.length) bits.push(`${mods.weapons.length} weapon${mods.weapons.length > 1 ? 's' : ''}`);
+        badge.textContent = `Mods: ${bits.join(' · ') || 'none'}${mods.errors.length ? ` · ${mods.errors.length} issue${mods.errors.length > 1 ? 's' : ''}` : ''}`;
+      }
+    }
+  }
+
   build() {
     this.root.innerHTML = `
       <div class="menu-bg"></div>
@@ -49,6 +87,7 @@ export class Menu {
                 <b id="botCount" style="min-width:24px;text-align:right">18</b>
               </div>
             </div>
+            <div class="modaline" id="modBadge">Loading mod packs…</div>
           </div>
         </div>
 

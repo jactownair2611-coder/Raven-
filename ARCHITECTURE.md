@@ -10,6 +10,7 @@ index.html
         ├── core/engine.js   renderer, camera, sky, sun, quality levels
         ├── core/input.js    keyboard/mouse state, pointer lock
         ├── core/audio.js    procedural WebAudio engine
+        ├── core/mods.js     JSON map and weapon pack loader
         ├── ui/menu.js       deploy, pause and end screens
         ├── ui/hud.js        in-game HUD, minimap, scoreboard, tactical map
         └── start(config)
@@ -17,7 +18,8 @@ index.html
               ├── world/terrain.js  heightfield, water, mountains
               ├── world/scenery.js  flora, bases, flags
               ├── game/effects.js   bullets, impacts, explosions, smoke
-              ├── game/vehicles.js  vehicles and their manager
+              ├── game/cover.js     destructible cover pieces and their manager
+              ├── game/vehicles.js  vehicles, crew seats and their manager
               ├── game/match.js     tickets, capture, spawning, waves
               ├── game/player.js    first-person controller
               └── game/bots.js      AI soldiers
@@ -36,6 +38,43 @@ index.html
 ## AI
 
 Bots maintain a perception pass per update: candidate enemies are scored by distance, filtered by terrain line of sight, then a reaction timer gates acquisition. Firing leads the target, compensates for gravity drop and applies skill-scaled angular error. Movement is objective-driven with squad assignments, separation forces and terrain-slope limits.
+
+## Soldiers and animation
+
+Every infantry unit is one `THREE.SkinnedMesh`. `soldier.js` declares 16 bones (hips, spine,
+chest, head, two arms with forearms and hands, two legs with shins and feet) and a list of
+rigid parts, each weighted 100% to one bone. The parts are merged into a single geometry per
+team with vertex colours and skin attributes baked in, so a soldier costs one draw call
+instead of twenty. `soldier.update(dt, speed, crouch)` writes absolute joint rotations for
+walk cycles, idle sway, crouch, aim pose and recoil kick, and `fall()` plays a death collapse.
+
+## Destructible cover
+
+`CoverManager` builds around forty pieces per map: clusters around every capture point plus
+scattered pieces in the open. Each piece is a merged vertex-coloured mesh with an oriented
+bounding box, hit points and a collapse state. Bullets test the box before soldiers, so cover
+actually stops fire; explosions call `damageSphere()` with falloff, drums chain-explode, and
+`pushOut()` keeps soldiers and bots from walking through standing pieces. Destroyed pieces
+squash and sink, leaving a low pile that no longer blocks.
+
+## Vehicle crews
+
+Vehicles expose seats (`driver`, plus `gunner` on tanks). A seat holds either the player or a
+bot. Control is a small object — `throttle`, `steer`, `lift` — produced by the player input
+mapper or by `Bot.vehicleDrive()`. Aiming is a direction vector: the player's camera, or a
+bot's predicted target point. The turret damps towards that direction and the cannon fires
+along the actual barrel axis, so a bot gunner hits what its turret points at. Bots claim a
+vehicle when their objective is more than 80 m away, hide their infantry model while aboard,
+and leave the seat when the hull is destroyed.
+
+## Mods
+
+`core/mods.js` fetches `mods/index.json`, then each listed pack. Maps and weapons are
+normalised against documented defaults with clamped numeric ranges, colour parsing and id
+collision checks, then registered into the live `MAPS` array and `WEAPONS` object through
+`registerMap()` / `registerWeapon()`. The deploy screen re-renders its map list and loadout
+selects once loading finishes. Validation errors never break the boot: they are collected,
+logged once and counted in the UI. See `MODDING.md` for the schema.
 
 ## Capture and tickets
 

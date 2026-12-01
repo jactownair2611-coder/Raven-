@@ -1,0 +1,43 @@
+{
+  "format": "raven-map",
+  "version": 1,
+  "name": "Harbor Siege",
+  "author": "Raven Mod SDK example",
+  "maps": [
+    {
+      "id": "harbor",
+      "name": "Harbor Siege",
+      "subtitle": "A tight coastal dockyard at dusk: cranes, containers and a single contested pier.",
+      "seed": 4412,
+      "halfSize": 240,
+      "terrain": { "hills": 12, "ridges": 52, "roughness": 0.95, "plateau": 0.35, "valley": 0.6, "water": -3 },
+      "palette": {
+        "low": "0x5f6344", "mid": "0x4a5136", "high": "0x6d6a5c",
+        "rock": "0x6b665c", "sand": "0xa9a086", "snow": "0xe9eef2", "water": "0x1c3a44"
+      },
+      "flora": { "trees": 180, "type": "pine", "rocks": 300, "bushes": 240, "grass": 0.25 },
+      "sunElevation": 0.16,
+      "sunAzimuth": 1.1,
+      "sunColor": "0xffc98a",
+      "sunIntensity": 2.2,
+      "hemiSky": "0x8fa8c8",
+      "hemiGround": "0x3a3a30",
+      "hemiIntensity": 0.45,
+      "exposure": 1.0,
+      "skyTop": "0x243b56",
+      "skyHorizon": "0xc98f6a",
+      "skyGround": "0x4a4436",
+      "sunGlow": "0xffb066",
+      "clouds": 0.4,
+      "fogColor": "0x8d7f74",
+      "fogDensity": 0.0022,
+      "flags": [
+        { "name": "Eagle Pier", "x": 0, "z": 214 },
+        { "name": "Crane Yard", "x": -104, "z": 96 },
+        { "name": "Container Row", "x": 118, "z": 78 },
+        { "name": "Dry Dock", "x": 0, "z": -6 },
+        { "name": "Raven Pier", "x": 0, "z": -214 }
+      ]
+    }
+  ]
+}

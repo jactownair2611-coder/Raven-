@@ -9,21 +9,24 @@
 - [x] Squad AI with line of sight, suppression and objective orders
 - [x] Tactical map with click-to-order squad commands
 - [x] Fully procedural audio
+- [x] Skinned soldier models with joint animation and a fall animation on death
+- [x] Destructible cover around every objective
+- [x] Bots that crew vehicles and use mounted guns
+- [x] JSON mod format for custom maps and weapons
 
 ## Next
 
-- [ ] Skinned soldier models with proper joint animation and ragdoll death
-- [ ] Destructible cover and building damage states
+- [ ] Full ragdoll death physics on top of the skinned rig
+- [ ] Building damage states and collapsing structures
 - [ ] Transport helicopter with door gunners and troop seating
 - [ ] Boats and amphibious assault on Island Assault
 - [ ] Weapon attachments (optics, grips, suppressors) that change stats
-- [ ] Bots that crew vehicles and use mounted guns
 - [ ] Killcam and spectator camera
 - [ ] Save and resume a campaign of linked battles
 
 ## Later
 
-- [ ] Mod support: maps, weapons and factions loaded from JSON
+- [ ] Faction and gear mods, and a mod browser in the deploy screen
 - [ ] Level editor with terrain sculpting and flag placement
 - [ ] Co-op and multiplayer via WebRTC
 - [ ] Controller and touch input

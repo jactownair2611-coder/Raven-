@@ -8,10 +8,12 @@ import { Scenery } from './world/scenery.js';
 import { Effects } from './game/effects.js';
 import { Player } from './game/player.js';
 import { VehicleManager } from './game/vehicles.js';
+import { CoverManager } from './game/cover.js';
 import { Match } from './game/match.js';
 import { HUD } from './ui/hud.js';
 import { Menu } from './ui/menu.js';
 import { clamp } from './core/math.js';
+import { loadMods } from './core/mods.js';
 
 class Game {
   constructor() {
@@ -42,6 +44,17 @@ class Game {
     this.hud = new HUD(this);
     this.hud.hide();
     this.menu = new Menu(this);
+    this.mods = { packs: [], maps: [], weapons: [], errors: [] };
+    loadMods()
+      .then((res) => {
+        this.mods = res;
+        this.menu.refreshMods(res);
+        if (res.errors.length) console.warn('Mod load issues:', res.errors);
+      })
+      .catch((e) => {
+        this.menu.refreshMods(null);
+        console.warn('Mod loading failed:', e);
+      });
 
     this.bindEvents();
     this.menu.show();
@@ -96,6 +109,8 @@ class Game {
     this.scene.add(this.world.build());
 
     this.effects = new Effects(this);
+    this.cover = new CoverManager(this);
+    this.cover.build(this.map, this.world.flags, this.terrain);
     this.vehicles = [];
     this.vehicleManager = new VehicleManager(this);
     this.vehicles = this.vehicleManager.spawn(this.map, this.world.flags);
@@ -145,6 +160,7 @@ class Game {
       this.terrain = null;
     }
     if (this.effects) { this.effects.clear(); this.effects = null; }
+    if (this.cover) { this.cover.clear(); this.cover = null; }
     if (this.vehicleManager) { this.vehicleManager.clear(); this.vehicleManager = null; }
     for (const b of this.bots) b.dispose();
     this.bots = [];
@@ -261,6 +277,7 @@ class Game {
   }
 
   damageArea(pos, radius, damage, team, owner) {
+    this.cover?.damageSphere(pos, radius, damage, { team, owner });
     for (const bot of this.bots) {
       if (!bot.alive) continue;
       if (team && bot.team === team && bot !== owner) continue;
@@ -297,11 +314,16 @@ class Game {
     if (p.inVehicle) { this.exitVehicle(); return; }
     const v = this.vehicleManager.nearest(p.pos, 6);
     if (!v) { this.hud.toast('No vehicle nearby'); return; }
+    const displaced = v.driver;
+    if (displaced && displaced !== p) {
+      v.driver = null;
+      if (displaced.leaveVehicle) displaced.leaveVehicle();
+    }
+    v.board(p, 'driver');
     p.inVehicle = v;
-    v.occupied = true;
     v.team = 'eagle';
     p.pos.copy(v.pos);
-    this.hud.toast(`Entered ${v.type.toUpperCase()}`);
+    this.hud.toast(displaced ? `Took the ${v.type.toUpperCase()}` : `Entered ${v.type.toUpperCase()}`);
     this.audio.click();
     this.hud.refreshWeapon();
   }
@@ -315,7 +337,7 @@ class Game {
     out.y = this.terrain.height(out.x, out.z);
     p.pos.copy(out);
     p.pos.y = Math.max(p.pos.y, this.terrain.height(out.x, out.z));
-    v.occupied = false;
+    v.leave(p);
     p.inVehicle = null;
     this.hud.toast('Exited vehicle');
     if (!force) this.audio.click();

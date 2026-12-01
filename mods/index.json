@@ -1,0 +1,8 @@
+{
+  "format": "raven-mods",
+  "version": 1,
+  "packs": [
+    "packs/harbor-siege.map.json",
+    "packs/blackout-arms.weapons.json"
+  ]
+}

@@ -260,6 +260,7 @@ export class Player {
     const canStep = gh - this.pos.y < 0.75;
     if (canStep && slope < 0.62 && gh > g.terrain.waterY - 0.4) {
       this.pos.x = nx; this.pos.z = nz;
+      g.cover?.pushOut(this.pos, 0.38);
     } else {
       // Slide along terrain that is too steep.
       const gx = g.terrain.height(this.pos.x + 0.6, this.pos.z) - g.terrain.height(this.pos.x - 0.6, this.pos.z);

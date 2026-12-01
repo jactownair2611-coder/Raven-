@@ -14,6 +14,10 @@ This is an original, from-scratch fan project inspired by Ravenfield: the same b
 ## Features
 
 - **Seven capture points per map** with contested capture, ticket bleed and announcer callouts
+- **Skinned soldiers** — every infantry unit is a skeleton-driven mesh with 16 bones, so gait, crouch, aim, lean and recoil animate the actual joints instead of rotating a block
+- **Destructible cover** — sandbag walls, concrete barriers, crates, fuel drums and stone walls are built around objectives, block bullets and line of sight, and break apart under fire or explosions (drums cook off)
+- **Bots that crew vehicles** — AI soldiers board tanks, jeeps and helicopters, drive them to objectives, man the turret and bail out when the hull is destroyed
+- **JSON mods** — maps and weapons are loadable from `mods/*.json` with a schema-checked loader; see [MODDING.md](MODDING.md)
 - **Four hand-tuned maps** — Woodland Valley, Dust Basin, Frostline and Island Assault — each with its own terrain generator, palette, flora and lighting
 - **Five classes** (Assault, Support, Recon, Engineer, Breacher) and 20+ weapons with distinct ballistics, recoil, spread, penetration and reload timings
 - **Ballistic simulation** — projectile travel time, gravity drop, tracer rounds, headshot multipliers and material-aware impact effects

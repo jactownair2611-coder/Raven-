@@ -80,6 +80,13 @@ export const MAPS = [
   },
 ];
 
+// Mod hook: register a runtime map definition (see MODDING.md).
+export function registerMap(map) {
+  if (!map || typeof map.id !== 'string' || MAPS.some((m) => m.id === map.id)) return false;
+  MAPS.push(map);
+  return true;
+}
+
 export function getMap(id) {
   return MAPS.find((m) => m.id === id) || MAPS[0];
 }

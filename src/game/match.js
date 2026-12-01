@@ -120,20 +120,26 @@ export class Match {
     const neutral = flags.filter((f) => f.team === 'neutral');
     const owned = flags.filter((f) => f.team === bot.team);
 
-    if (bot.index % 4 === 0 && owned.length) {
-      const f = pick(owned);
+    // Hold a lane: squads stick to one objective and only pick again once it
+    // has been taken or lost, so a push actually travels the map.
+    const lane = bot.lane | 0;
+    if (bot.index % 5 === 0 && owned.length) {
+      const f = owned[lane % owned.length];
       return { x: f.x + rand(9, -9), z: f.z + rand(9, -9), radius: 7, flag: f };
     }
-    if (neutral.length && Math.random() < 0.55) {
-      const f = pick(neutral);
-      return { x: f.x + rand(7, -7), z: f.z + rand(7, -7), radius: 7, flag: f };
+
+    const options = neutral.concat(enemyFlags);
+    if (!options.length) {
+      const f = pick(flags);
+      return { x: f.x, z: f.z, radius: 8, flag: f };
     }
-    if (enemyFlags.length) {
-      const f = enemyFlags.reduce((a, b) => (a.p.distanceTo(bot.pos) < b.p.distanceTo(bot.pos) ? a : b));
-      return { x: f.x + rand(10, -10), z: f.z + rand(10, -10), radius: 8, flag: f };
-    }
-    const f = pick(flags);
-    return { x: f.x, z: f.z, radius: 8, flag: f };
+    // Both armies push the objectives closest to the middle of the map, so the
+    // fight actually meets instead of each team quietly taking its own half.
+    const centreDist = (f) => Math.hypot(f.x, f.z);
+    const ranked = options.slice().sort((a, b) => centreDist(a) - centreDist(b));
+    const lanes = Math.min(3, ranked.length);
+    const f = ranked[(lane + bot.squad) % lanes];
+    return { x: f.x + rand(7, -7), z: f.z + rand(7, -7), radius: 7, flag: f };
   }
 
   spawnWave() {

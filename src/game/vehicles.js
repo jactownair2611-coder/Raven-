@@ -29,7 +29,9 @@ export class Vehicle {
     this.hp = type === 'tank' ? 900 : type === 'heli' ? 420 : 240;
     this.maxHp = this.hp;
     this.alive = true;
-    this.occupied = false;
+    this.driver = null;
+    this.gunner = null;
+    this.aimDir = new THREE.Vector3(0, 0, -1);
     this.cd = 0;
     this.mgCd = 0;
     this.respawn = 0;
@@ -117,6 +119,54 @@ export class Vehicle {
     this.mesh.rotation.y = this.yaw;
   }
 
+  get occupied() { return this.driver === this.game.player || this.gunner === this.game.player; }
+
+  get crewed() { return !!(this.driver || this.gunner); }
+
+  seats() {
+    if (this.type === 'tank') return ['driver', 'gunner'];
+    return ['driver'];
+  }
+
+  freeSeats() {
+    return this.seats().filter((s) => !this[s]);
+  }
+
+  board(who, seat) {
+    if (!this.alive || this[seat]) return false;
+    this[seat] = who;
+    return true;
+  }
+
+  leave(who) {
+    if (this.driver === who) this.driver = null;
+    if (this.gunner === who) this.gunner = null;
+  }
+
+  seeker() { return this.gunner || this.driver; }
+
+  // Direction the barrel (or nose gun) actually points right now.
+  turretDir(out = new THREE.Vector3()) {
+    if (!this.turret) return out.copy(this.aimDir);
+    this.mesh.updateMatrixWorld(true);
+    return out.set(0, 0, -1).transformDirection(this.turret.matrixWorld).normalize();
+  }
+
+  playerInput() {
+    const i = this.game.input;
+    return {
+      throttle: (i.down('KeyW') ? 1 : 0) - (i.down('KeyS') ? 1 : 0),
+      steer: (i.down('KeyA') ? 1 : 0) - (i.down('KeyD') ? 1 : 0),
+      lift: (i.down('Space') ? 1 : 0) - (i.down('ShiftLeft') ? 1 : 0),
+    };
+  }
+
+  playerAim() {
+    const dir = new THREE.Vector3();
+    this.game.camera.getWorldDirection(dir);
+    return { dir };
+  }
+
   update(dt) {
     if (!this.alive) {
       this.respawn -= dt;
@@ -127,28 +177,47 @@ export class Vehicle {
     this.mgCd = Math.max(0, this.mgCd - dt);
     const g = this.game;
 
-    if (!this.occupied) {
+    if (!this.crewed) {
       // Settle onto the ground.
       const gh = g.terrain.height(this.pos.x, this.pos.z);
       if (this.type !== 'heli') this.pos.y = damp(this.pos.y, gh, 8, dt);
+      this.turretYaw = damp(this.turretYaw, 0, 1.5, dt);
+      if (this.turret) this.turret.rotation.y = this.turretYaw;
       this.sync();
       return;
     }
 
-    const input = g.input;
-    const p = g.player;
-    if (this.type === 'heli') this.updateHeli(dt, input);
-    else this.updateGround(dt, input, p);
+    const playerAboard = this.occupied;
+    const crew = this.seeker();
+    const isPlayerCrew = playerAboard && (this.driver === g.player || this.gunner === g.player);
+    const ctl = this.driver === g.player ? this.playerInput()
+      : this.driver && this.driver.vehicleDrive ? this.driver.vehicleDrive(this)
+      : { throttle: 0, steer: 0, lift: 0 };
 
-    // Turrets follow the player's aim.
-    if (this.turret) {
-      const rel = this.type === 'tank' ? wrapAngle(p.yaw - this.yaw) : wrapAngle(p.yaw - this.yaw);
-      this.turretYaw = damp(this.turretYaw, rel, 6, dt);
-      this.turret.rotation.y = this.turretYaw;
+    if (this.driver) {
+      if (this.type === 'heli') this.updateHeli(dt, ctl);
+      else this.updateGround(dt, ctl);
+    } else {
+      this.speed = damp(this.speed, 0, 2.5, dt);
     }
-    if (this.type === 'tank') {
-      this.turretPitch = damp(this.turretPitch, clamp(p.pitch, -0.12, 0.28), 6, dt);
-      this.turret.rotation.x = -this.turretPitch;
+
+    // Aim: the player aims with the camera, bots aim at their target.
+    let aim = null;
+    if (this.driver === g.player || this.gunner === g.player) aim = this.playerAim();
+    else if (crew && crew.vehicleAim) aim = crew.vehicleAim(this);
+
+    if (aim && aim.dir) this.aimDir.copy(aim.dir).normalize();
+
+    if (this.turret && aim) {
+      const d = this.aimDir;
+      const wantYaw = clamp(wrapAngle(Math.atan2(-d.x, -d.z) - this.yaw), -2.7, 2.7);
+      this.turretYaw = damp(this.turretYaw, wantYaw, 4.5, dt);
+      this.turret.rotation.y = this.turretYaw;
+      if (this.type === 'tank') {
+        const wantPitch = clamp(Math.asin(clamp(d.y, -1, 1)), -0.12, 0.3);
+        this.turretPitch = damp(this.turretPitch, wantPitch, 5, dt);
+        this.turret.rotation.x = -this.turretPitch;
+      }
     }
 
     const gh = g.terrain.height(this.pos.x, this.pos.z);
@@ -156,18 +225,21 @@ export class Vehicle {
       this.pos.y = damp(this.pos.y, gh, 10, dt);
     }
     this.sync();
+    if (this.turret) this.mesh.updateMatrixWorld(true);
 
-    if (this.turret) {
-      this.mesh.updateMatrixWorld(true);
+    if (isPlayerCrew) {
+      const input = g.input;
+      if (input.mouse.left && this.cd <= 0 && g.input.locked) this.fireMain();
+      if (input.mouse.right && this.mgCd <= 0 && g.input.locked) this.fireMG();
+    } else if (aim) {
+      if (aim.fireMain && this.cd <= 0) this.fireMain(this.turretDir());
+      if (aim.fireMG && this.mgCd <= 0) this.fireMG(this.aimDir);
     }
-
-    if (input.mouse.left && this.cd <= 0 && g.input.locked) this.fireMain();
-    if (input.mouse.right && this.mgCd <= 0 && g.input.locked) this.fireMG();
   }
 
-  updateGround(dt, input, p) {
-    const throttle = (input.down('KeyW') ? 1 : 0) - (input.down('KeyS') ? 1 : 0);
-    const steer = (input.down('KeyA') ? 1 : 0) - (input.down('KeyD') ? 1 : 0);
+  updateGround(dt, ctl) {
+    const throttle = ctl.throttle || 0;
+    const steer = ctl.steer || 0;
     const maxSpeed = this.type === 'tank' ? 11 : 21;
     const accel = this.type === 'tank' ? 4.5 : 9.5;
 
@@ -199,10 +271,10 @@ export class Vehicle {
     this.mesh.position.y = this.pos.y;
   }
 
-  updateHeli(dt, input) {
-    const throttle = (input.down('KeyW') ? 1 : 0) - (input.down('KeyS') ? 1 : 0);
-    const yawIn = (input.down('KeyA') ? 1 : 0) - (input.down('KeyD') ? 1 : 0);
-    const lift = (input.down('Space') ? 1 : 0) - (input.down('ShiftLeft') ? 1 : 0);
+  updateHeli(dt, ctl) {
+    const throttle = ctl.throttle || 0;
+    const yawIn = ctl.steer || 0;
+    const lift = ctl.lift || 0;
 
     this.yaw += yawIn * 1.1 * dt;
     this.speed = damp(this.speed, throttle * 34, 1.4, dt);
@@ -240,50 +312,54 @@ export class Vehicle {
     return this.turret.localToWorld(out.set(0, 0.42, -0.68));
   }
 
-  fireMain() {
+  fireMain(dirArg) {
     const g = this.game;
-    const p = g.player;
+    const owner = this.gunner || this.driver || g.player;
+    const playerFiring = owner === g.player;
     const dir = new THREE.Vector3();
-    g.camera.getWorldDirection(dir);
+    if (this.type === 'tank' && this.turret) this.turretDir(dir);
+    else if (dirArg) dir.copy(dirArg).normalize();
+    else g.camera.getWorldDirection(dir);
     const muzzle = this.muzzleWorld();
     if (this.type === 'tank') {
-      this.cd = 3.4;
+      this.cd = playerFiring ? 3.4 : rand(4.6, 3.2);
       g.effects.bullet({
-        pos: muzzle, dir, speed: 320, damage: 0, team: this.team, owner: p,
+        pos: muzzle, dir, speed: 320, damage: 0, team: this.team, owner,
         tracer: true, gravity: 2.5, weapon: 'cannon',
         explode: { radius: 9, damage: 260 },
       });
       g.effects.muzzleFlash(muzzle, dir, true);
-      g.audio.gunshot('sniper');
-      p.viewKick.z += 0.14;
-      p.pitch += 0.045;
+      g.audio.gunshot('sniper', this.pos);
+      if (playerFiring) { g.player.viewKick.z += 0.14; g.player.pitch += 0.045; }
     } else {
       this.cd = 0.11;
-      const spread = 0.006;
-      for (let i = 0; i < 1; i++) {
-        const d = dir.clone();
-        d.x += rand(spread, -spread); d.y += rand(spread, -spread);
-        g.effects.bullet({ pos: muzzle, dir: d, speed: 780, damage: 26, team: this.team, owner: p, tracer: i === 0, weapon: 'mg' });
-      }
+      const spread = playerFiring ? 0.006 : 0.012;
+      const d = dir.clone();
+      d.x += rand(spread, -spread); d.y += rand(spread, -spread);
+      g.effects.bullet({ pos: muzzle, dir: d, speed: 780, damage: 26, team: this.team, owner, tracer: true, weapon: 'mg' });
       g.effects.muzzleFlash(muzzle, dir);
-      g.audio.gunshot('lmg');
+      g.audio.gunshot('lmg', this.pos);
     }
   }
 
-  fireMG() {
+  fireMG(dirArg) {
     if (this.type !== 'tank') {
-      this.fireMain();
+      this.fireMain(dirArg);
       return;
     }
     const g = this.game;
+    const owner = this.gunner || this.driver || g.player;
+    const playerFiring = owner === g.player;
     const dir = new THREE.Vector3();
-    g.camera.getWorldDirection(dir);
+    if (dirArg) dir.copy(dirArg).normalize();
+    else g.camera.getWorldDirection(dir);
     const muzzle = this.muzzleWorld().add(new THREE.Vector3(0, 0.6, 0));
     this.mgCd = 0.09;
     dir.x += rand(0.008, -0.008); dir.y += rand(0.008, -0.008);
-    g.effects.bullet({ pos: muzzle, dir, speed: 800, damage: 22, team: this.team, owner: g.player, tracer: true, weapon: 'mg' });
+    g.effects.bullet({ pos: muzzle, dir, speed: 800, damage: 22, team: this.team, owner, tracer: true, weapon: 'mg' });
     g.effects.muzzleFlash(muzzle, dir);
-    g.audio.gunshot('lmg');
+    g.audio.gunshot('lmg', this.pos);
+    if (playerFiring) g.player.viewKick.x += 0.02;
   }
 
   damage(amount, source = 'hit') {
@@ -297,7 +373,13 @@ export class Vehicle {
     this.alive = false;
     this.respawn = 45;
     this.game.effects.explode(this.pos.clone().setY(this.pos.y + 1), 11, 140, null, null);
-    if (this.game.player.inVehicle === this) this.game.exitVehicle(true);
+    const crew = [this.driver, this.gunner].filter(Boolean);
+    this.driver = null;
+    this.gunner = null;
+    for (const c of crew) {
+      if (c === this.game.player) this.game.exitVehicle(true);
+      else if (c.leaveVehicle) c.leaveVehicle(true);
+    }
     if (this.game.player.pos.distanceTo(this.pos) < 8) this.game.player.takeDamage(60, this.pos, null);
     this.mesh.visible = false;
     this.game.hud?.toast(`${this.type.toUpperCase()} destroyed`);
@@ -350,11 +432,33 @@ export class VehicleManager {
   nearest(pos, maxDist = 4.5) {
     let best = null, bd = maxDist;
     for (const v of this.vehicles) {
-      if (!v.alive || v.occupied) continue;
+      if (!v.alive || v.driver === this.game.player) continue;
       const d = v.pos.distanceTo(pos);
       if (d < bd) { bd = d; best = v; }
     }
     return best;
+  }
+
+  // Pick a friendly vehicle and an empty seat for a bot to crew.
+  claimFor(bot, maxDist = 150) {
+    let best = null, bd = Infinity;
+    for (const v of this.vehicles) {
+      if (!v.alive || v.team !== bot.team) continue;
+      const seats = v.freeSeats();
+      if (!seats.length) continue;
+      // Fill a gunner seat on a tank somebody else is already driving.
+      if (v.type === 'tank' && v.driver && seats.includes('gunner')) seats.unshift('gunner');
+      const d = v.pos.distanceTo(bot.pos);
+      if (d > maxDist) continue;
+      const bias = v.type === 'tank' ? 0.72 : v.type === 'jeep' ? 0.85 : 1.0;
+      const score = d * bias;
+      if (score < bd) { bd = score; best = { vehicle: v, seat: seats[0] }; }
+    }
+    return best;
+  }
+
+  countCrewed(team) {
+    return this.vehicles.filter((v) => v.alive && v.team === team && v.driver).length;
   }
 
   update(dt) {

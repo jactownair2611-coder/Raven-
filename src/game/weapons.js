@@ -60,6 +60,20 @@ export const PRIMARY_CHOICES = Object.values(WEAPONS).filter((w) => ['ar', 'smg'
 export const SECONDARY_CHOICES = Object.values(WEAPONS).filter((w) => w.cat === 'pistol');
 export const GEAR_CHOICES = [WEAPONS.frag, WEAPONS.smoke, WEAPONS.rpg, WEAPONS.c4, WEAPONS.medkit, WEAPONS.ammo];
 
+// Mod hook: register a data-driven weapon at runtime (see MODDING.md).
+export function registerWeapon(def) {
+  if (!def || typeof def.id !== 'string' || WEAPONS[def.id]) return false;
+  WEAPONS[def.id] = def;
+  if (['ar', 'smg', 'lmg', 'dmr', 'shotgun'].includes(def.cat)) PRIMARY_CHOICES.push(def);
+  else if (def.cat === 'pistol') SECONDARY_CHOICES.push(def);
+  else if (def.cat === 'gear') GEAR_CHOICES.push(def);
+  return true;
+}
+
+export function weaponDefaults(extra = {}) {
+  return base({ ...extra });
+}
+
 // ---------- procedural view models ----------
 const GUN_MAT = {};
 const gm = (color, rough = 0.55, metal = 0.55) => {
