@@ -16,9 +16,9 @@ export const MAPS = [
     skyTop: 0x2c5f9e, skyHorizon: 0xc7d8e2, skyGround: 0x7b7f6a, sunGlow: 0xffe6b8,
     clouds: 0.55, fogColor: 0xc0d2dc, fogDensity: 0.00135,
     flags: [
-      F('Eagle Base', 0, 268), F('North Ridge', -122, 150), F('Old Mill', 128, 96),
-      F('Crossroads', 0, 8), F('Quarry', -142, -76), F('Radio Tower', 118, -152),
-      F('Raven Base', 0, -268),
+      F('Eagle Base', -215, 255), F('North Ridge', -190, 150), F('Old Mill', 200, 150),
+      F('Quarry', -195, 0), F('Depot', 190, -40), F('Radio Tower', -185, -150),
+      F('Raven Base', 215, -255),
     ],
   },
   {
@@ -54,9 +54,9 @@ export const MAPS = [
     skyTop: 0x4a7ba8, skyHorizon: 0xd9e4ee, skyGround: 0x8f9ba6, sunGlow: 0xffe0bb,
     clouds: 0.7, fogColor: 0xd3e0ea, fogDensity: 0.0019,
     flags: [
-      F('Eagle Base', 0, 268), F('Timber Camp', -128, 148), F('Frozen Ford', 132, 104),
-      F('Summit Relay', 0, 10), F('Ski Lodge', -140, -88), F('Ice Cave', 124, -150),
-      F('Raven Base', 0, -268),
+      F('Eagle Base', -200, 250), F('Timber Camp', -185, 130), F('Frozen Ford', 205, 140),
+      F('Summit Relay', -195, 10), F('Ski Lodge', 190, -50), F('Ice Cave', -175, -150),
+      F('Raven Base', 205, -250),
     ],
   },
   {

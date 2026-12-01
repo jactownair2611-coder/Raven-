@@ -204,6 +204,7 @@ export class Menu {
 
     this.applyClass('assault');
     this.bindChangePreview();
+    if (this.game.mods) this.refreshMods(this.game.mods);
   }
 
   bindChangePreview() {
@@ -276,7 +277,29 @@ export class Menu {
       },
       className: this.selectedClass,
     };
+    this.lastConfig = config;
     this.hide();
+    document.getElementById('loading')?.classList.remove('hidden');
+    setTimeout(() => {
+      g.start(config);
+      document.getElementById('loading')?.classList.add('hidden');
+    }, 40);
+  }
+
+  // Redeploy from the end screen: reuse the last battle's settings without going
+  // through the deploy form (which no longer exists in the DOM at that point).
+  redeploy() {
+    const g = this.game;
+    const config = this.lastConfig || {
+      map: this.selectedMap,
+      mode: this.selectedMode,
+      botsPerTeam: 18,
+      tickets: 250,
+      loadout: { primary: 'm4', secondary: 'glock', gear: 'frag' },
+      className: 'assault',
+    };
+    this.hide();
+    this.state = 'playing';
     document.getElementById('loading')?.classList.remove('hidden');
     setTimeout(() => {
       g.start(config);
@@ -346,7 +369,10 @@ export class Menu {
           <button class="btn ghost" id="menuBtn">Main Menu</button>
         </div>
       </div>`;
-    this.root.querySelector('#againBtn').onclick = () => this.deploy();
+    this.root.querySelector('#againBtn').onclick = () => {
+      this.game.audio.ui('click');
+      this.redeploy();
+    };
     this.root.querySelector('#menuBtn').onclick = () => this.game.quitToMenu();
   }
 }

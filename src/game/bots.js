@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, rand, shortestAngle, damp } from '../core/math.js';
+import { clamp, rand, shortestAngle, damp, angleTowards } from '../core/math.js';
 import { Soldier } from './soldier.js';
 import { WEAPONS } from './weapons.js';
 
@@ -50,6 +50,29 @@ export class Bot {
     this.seat = null;
     this.mount = null;
     this.mountCd = rand(7, 2);
+
+    // Brain state: facing, memory of contacts, cover, roles.
+    this.faceYaw = rand(6.28, 0);
+    this.scanBase = null;
+    this.scanT = rand(6.28, 0);
+    this.memory = null;
+    this.alertPos = null;
+    this.alertT = 0;
+    this.coverSpot = null;
+    this.coverCd = 0;
+    this.role = index % 5 === 0 ? 'support' : index % 5 === 2 ? 'flank' : 'assault';
+    this.swimming = false;
+    this.grenadeCd = rand(30, 14);
+    this.goalOffset = null;
+    this.route = null;
+    this.routeT = 0;
+    this.path = null;
+    this.pathIdx = 0;
+    this.pathGoal = '';
+    this.pathT = 0;
+    this.blocked = 0;
+    this.detourT = 0;
+    this.detourSign = 1;
   }
 
   get eye() { return this.pos.clone().setY(this.pos.y + 1.55); }
@@ -75,6 +98,18 @@ export class Bot {
     this.seat = null;
     this.mount = null;
     this.mountCd = rand(7, 2);
+    this.faceYaw = rand(6.28, 0);
+    this.scanBase = null;
+    this.memory = null;
+    this.alertPos = null;
+    this.alertT = 0;
+    this.coverSpot = null;
+    this.swimming = false;
+    this.goal = null;
+    this.goalOffset = null;
+    this.blocked = 0;
+    this.detourT = 0;
+    this.crouch = 0;
   }
 
   update(dt) {
@@ -92,8 +127,12 @@ export class Bot {
     this.think -= dt;
     this.goalT -= dt;
     this.fireCd -= dt;
+    this.grenadeCd -= dt;
+    this.coverCd -= dt;
     this.suppressed = Math.max(0, this.suppressed - dt);
     this.strafeT -= dt;
+    this.alertT = Math.max(0, this.alertT - dt);
+    if (this.memory) { this.memory.t -= dt; if (this.memory.t <= 0) this.memory = null; }
 
     if (this.reloadT > 0) {
       this.reloadT -= dt;
@@ -101,81 +140,159 @@ export class Bot {
     }
 
     if (this.think <= 0) {
-      this.think = rand(0.34, 0.22);
+      this.think = rand(0.36, 0.2);
       this.acquire();
     }
+
     // Commit to an objective until we arrive or the clock runs out.
     const goalDist = this.goal ? Math.hypot(this.goal.x - this.pos.x, this.goal.z - this.pos.z) : Infinity;
     const arrived = this.goal && goalDist < (this.goal.radius || 6) * 0.9;
     if (!this.goal || arrived || this.goalT <= 0) {
       this.goalT = rand(45, 30);
       this.goal = g.match?.objectiveFor(this) || null;
+      this.goalOffset = null;
     }
     this.thinkVehicle(dt);
-    this.detourT = Math.max(0, (this.detourT || 0) - dt);
+    this.detourT = Math.max(0, this.detourT - dt);
+    this.routeT -= dt;
 
-    const inCombat = this.target && this.los && this.targetDist < 105;
+    const visible = this.target && this.los && this.targetDist < this.engageRange();
     const desired = new THREE.Vector3();
     let moveSpeed = 0;
+    let desiredYaw = this.faceYaw;
+    let crouchWant = 0;
+    const hurt = this.hp / this.maxHp < 0.4;
 
-    if (inCombat) {
-      this.soldier.root.rotation.y = Math.atan2(
-        this.target.pos.x - this.pos.x,
-        this.target.pos.z - this.pos.z
-      );
+    this.debugBranch = visible ? 'fight' : this.mount ? 'mount' : this.memory ? 'memory' : this.alertT > 0 ? 'alert' : this.goal ? 'goal' : 'idle';
+    if (visible) {
+      const t = this.target;
+      desiredYaw = Math.atan2(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
+      this.memory = { x: t.pos.x, z: t.pos.z, t: 6 + this.skill * 5 };
+      this.scanBase = null;
+      this.goalOffset = null;
+      this.route = null;
+      this.path = null;
+
       const dist = this.targetDist;
-      const wantCrouch = dist > 32 && this.def.cat !== 'smg' && !this.suppressed ? 1 : 0;
-      this.crouch = damp(this.crouch, wantCrouch, 6, dt);
+      const ideal = this.idealRange();
+      const eyeY = this.pos.y + 1.45;
+      const targetY = (t === g.player ? t.pos.y + 1.25 : t.pos.y + 1.1);
+      this.soldier.setAim(clamp(Math.atan2(targetY - eyeY, Math.max(1, dist)), -0.5, 0.5));
 
-      // Strafe a little to avoid standing still.
-      if (this.strafeT <= 0) { this.strafeT = rand(1.9, 0.7); this.strafeDir *= -1; }
-      const side = new THREE.Vector3(Math.cos(this.soldier.root.rotation.y), 0, -Math.sin(this.soldier.root.rotation.y));
-      desired.copy(side).multiplyScalar(this.strafeDir * 1.6);
-      if (dist > 38) desired.add(new THREE.Vector3(this.target.pos.x - this.pos.x, 0, this.target.pos.z - this.pos.z).normalize().multiplyScalar(1.7));
-      moveSpeed = 2.4;
+      if (hurt || this.suppressed > 0.6) {
+        // Break contact and fight from cover instead of standing in the open.
+        this.seekCover(t.pos, dt);
+        if (this.coverSpot) {
+          const cx = this.coverSpot.x - this.pos.x, cz = this.coverSpot.z - this.pos.z;
+          const cd = Math.hypot(cx, cz);
+          if (cd > 0.9) { desired.set(cx, 0, cz).normalize(); moveSpeed = hurt ? 5.3 : 4.2; }
+          crouchWant = 1;
+        } else {
+          const away = new THREE.Vector3(this.pos.x - t.pos.x, 0, this.pos.z - t.pos.z);
+          if (away.lengthSq() < 0.001) away.set(1, 0, 0);
+          desired.copy(away.normalize());
+          moveSpeed = 4.6;
+        }
+      } else {
+        const side = new THREE.Vector3(Math.cos(desiredYaw), 0, -Math.sin(desiredYaw));
+        if (this.strafeT <= 0) { this.strafeT = rand(1.7, 0.55); this.strafeDir *= -1; }
+        desired.copy(side).multiplyScalar(this.strafeDir * (this.skill > 0.82 ? 2.0 : 1.35));
+        if (dist > ideal * 1.25) {
+          desired.add(new THREE.Vector3(t.pos.x - this.pos.x, 0, t.pos.z - this.pos.z).normalize().multiplyScalar(2.0));
+        } else if (dist < ideal * 0.55) {
+          desired.add(new THREE.Vector3(this.pos.x - t.pos.x, 0, this.pos.z - t.pos.z).normalize().multiplyScalar(1.7));
+        }
+        moveSpeed = this.suppressed > 0.2 ? 2.0 : 2.6;
+        crouchWant = dist > 28 && dist < 95 && this.def.cat !== 'smg' && this.def.cat !== 'shotgun' ? 1 : 0;
+        if (this.suppressed > 0.35) crouchWant = 1;
+      }
 
+      this.crouch = damp(this.crouch, crouchWant, 6, dt);
       this.reaction = Math.max(0, this.reaction - dt);
-      if (this.reaction <= 0) this.tryShoot(dt);
+      if (this.reaction <= 0 && !this.swimming) this.tryShoot(dt);
+      this.tryGrenade(dt);
     } else {
-      this.crouch = damp(this.crouch, 0, 6, dt);
+      this.crouch = damp(this.crouch, this.suppressed > 0.5 ? 1 : 0, 6, dt);
+      this.soldier.setAim(0);
+      this.coverSpot = null;
+
       const ride = this.mount && this.mount.vehicle;
       if (ride) {
         const dx = ride.pos.x - this.pos.x, dz = ride.pos.z - this.pos.z;
         const d = Math.hypot(dx, dz);
-        if (d < 3.4) { this.boardVehicle(ride, this.mount.seat); return; }
+        if (d < 3.6) { this.boardVehicle(ride, this.mount.seat); return; }
         desired.set(dx, 0, dz).normalize();
-        moveSpeed = 6.2;
-        this.soldier.root.rotation.y = Math.atan2(dx, dz);
-      }
-      const goal = this.goal;
-      if (!ride && goal) {
-        const dx = goal.x - this.pos.x, dz = goal.z - this.pos.z;
+        moveSpeed = 6.0;
+        desiredYaw = Math.atan2(dx, dz);
+      } else if (this.memory && Math.hypot(this.memory.x - this.pos.x, this.memory.z - this.pos.z) > 7) {
+        // Push to where an enemy was last seen or last fired from.
+        const dx = this.memory.x - this.pos.x, dz = this.memory.z - this.pos.z;
+        desired.set(dx, 0, dz).normalize();
+        moveSpeed = 4.8;
+        desiredYaw = Math.atan2(dx, dz);
+      } else if (this.alertT > 0 && this.alertPos) {
+        const dx = this.alertPos.x - this.pos.x, dz = this.alertPos.z - this.pos.z;
         const d = Math.hypot(dx, dz);
-        if (d > (goal.radius ? goal.radius * 0.65 : 4)) {
+        if (d > 6) {
           desired.set(dx, 0, dz).normalize();
-          moveSpeed = this.suppressed > 0 ? 3.8 : 5.4;
-          this.soldier.root.rotation.y = Math.atan2(dx, dz);
+          moveSpeed = d > 18 ? 5.0 : 3.0;
+          desiredYaw = Math.atan2(dx, dz);
+        } else {
+          desiredYaw = this.scanYaw(dt);
         }
+      } else if (this.goal) {
+        if (!this.goalOffset) this.goalOffset = this.pickGoalOffset();
+        const gx = this.goal.x + this.goalOffset.x, gz = this.goal.z + this.goalOffset.z;
+        let dx = gx - this.pos.x, dz = gz - this.pos.z;
+        // Follow a real path when the terrain demands it (lakes, cliffs).
+        this.followPath(gx, gz, dt);
+        if (this.path) {
+          const wp = this.path[Math.min(this.pathIdx, this.path.length - 1)];
+          dx = wp.x - this.pos.x; dz = wp.z - this.pos.z;
+        }
+        const d = Math.hypot(dx, dz);
+        const arriveAt = this.path ? 1.4 : (this.goal.radius ? this.goal.radius * 0.62 : 4);
+        if (d > arriveAt) {
+          desired.set(dx, 0, dz).normalize();
+          moveSpeed = this.suppressed > 0 ? 3.6 : this.skill > 0.85 ? 5.8 : 5.2;
+          desiredYaw = Math.atan2(dx, dz);
+        } else {
+          desiredYaw = this.scanYaw(dt);
+        }
+      } else {
+        desiredYaw = this.scanYaw(dt);
       }
+      if (moveSpeed < 0.2) desiredYaw = this.scanYaw(dt);
       this.reloadIfNeeded();
     }
 
     this.debugSpeed = moveSpeed;
-    // Sidestep around water and ridgelines instead of grinding into them.
+    this.debugGoal = this.goal ? [+this.goal.x.toFixed(1), +this.goal.z.toFixed(1)] : null;
+    // Sidestep around water, ridgelines and wrecks instead of grinding into them.
     if (this.detourT > 0 && moveSpeed > 0.1) {
-      const sx = -desired.z * (this.detourSign || 1), sz = desired.x * (this.detourSign || 1);
+      const sx = -desired.z * this.detourSign, sz = desired.x * this.detourSign;
       desired.set(sx, 0, sz).normalize();
     }
 
-    // Movement with terrain limits.
+    // ---- movement, terrain and water ----
+    const waterY = g.terrain.waterY;
+    const hasWater = waterY > -30;
+    const ghHere = g.terrain.height(this.pos.x, this.pos.z);
+    this.swimming = hasWater && ghHere < waterY - 1.15;
+    if (this.swimming) moveSpeed = Math.min(moveSpeed || 3.6, 4.2);
+
     if (moveSpeed > 0.1) {
       const nx = this.pos.x + desired.x * moveSpeed * dt;
       const nz = this.pos.z + desired.z * moveSpeed * dt;
       const gh = g.terrain.height(nx, nz);
-      if (gh > g.terrain.waterY - 0.2 && g.terrain.slope(nx, nz) < 0.62) {
-        this.pos.x = nx;
-        this.pos.z = nz;
-        this.blocked = Math.max(0, (this.blocked || 0) - dt * 2);
+      const wading = hasWater && gh < waterY - 0.3;
+      // Climbing out of the water: banks are steep, so ignore the slope limit
+      // while the body is still below the waterline.
+      const climbingOut = this.swimming && gh > waterY - 1.2 && gh - this.pos.y < 1.9;
+      if (wading || climbingOut || (gh > waterY - 0.2 && g.terrain.slope(nx, nz) < 0.62)) {
+        this.pos.x = clamp(nx, -g.terrain.half + 10, g.terrain.half - 10);
+        this.pos.z = clamp(nz, -g.terrain.half + 10, g.terrain.half - 10);
+        this.blocked = Math.max(0, this.blocked - dt * 2);
       } else {
         // Skirt the obstacle along its contour, towards where we want to go.
         const gx = g.terrain.height(this.pos.x + 0.7, this.pos.z) - g.terrain.height(this.pos.x - 0.7, this.pos.z);
@@ -185,7 +302,7 @@ export class Bot {
         if (tx * desired.x + tz * desired.z < 0) { tx = -tx; tz = -tz; }
         this.pos.x += tx * 2.8 * dt;
         this.pos.z += tz * 2.8 * dt;
-        this.blocked = (this.blocked || 0) + dt;
+        this.blocked += dt;
         if (this.blocked > 1.1) {
           this.blocked = 0;
           this.detourT = rand(2.6, 1.4);
@@ -193,8 +310,16 @@ export class Bot {
         }
       }
     }
-    g.cover?.pushOut(this.pos, 0.36);
-    this.pos.y = damp(this.pos.y, g.terrain.height(this.pos.x, this.pos.z), 14, dt);
+    if (!this.swimming) g.cover?.pushOut(this.pos, 0.36);
+
+    // Float at the surface instead of sinking to the lake bed.
+    if (this.swimming) {
+      this.pos.y = damp(this.pos.y, waterY - 0.62, 6, dt);
+      this.crouch = damp(this.crouch, 0, 4, dt);
+      if (this.stepPhase === undefined) this.stepPhase = 0;
+    } else {
+      this.pos.y = damp(this.pos.y, g.terrain.height(this.pos.x, this.pos.z), 14, dt);
+    }
 
     // Keep bots out of each other.
     for (const o of g.bots) {
@@ -208,9 +333,102 @@ export class Bot {
       }
     }
 
+    // Smoothly turn towards wherever they are looking.
+    const turn = this.visibleTargetNow() ? 7 : 3.6;
+    this.faceYaw = angleTowards(this.faceYaw, desiredYaw, turn * dt);
+    this.soldier.root.rotation.y = this.faceYaw;
+
     this.stepPhase += moveSpeed * dt * 1.4;
     this.soldier.root.position.copy(this.pos);
-    this.soldier.update(dt, moveSpeed, this.crouch);
+    this.soldier.update(dt, moveSpeed, this.swimming ? 0.15 : this.crouch);
+  }
+
+  visibleTargetNow() { return !!(this.target && this.los && this.targetDist < this.engageRange()); }
+
+  // Idle soldiers sweep their arcs, which reads as troops scanning a treeline.
+  scanYaw(dt) {
+    if (this.scanBase == null) { this.scanBase = this.faceYaw; this.scanT = rand(6.28, 0); }
+    this.scanT += dt * (0.45 + this.skill * 0.55);
+    return this.scanBase + Math.sin(this.scanT) * 1.2;
+  }
+
+  // Path following on the coarse nav grid. Replans when the goal moves, the
+  // path runs out, or the bot drifts far from the corridor.
+  followPath(gx, gz, dt) {
+    const g = this.game;
+    const nav = g.nav;
+    if (!nav) { this.path = null; return; }
+    this.pathT -= dt;
+    const key = `${Math.round(gx / 8)},${Math.round(gz / 8)}`;
+    if (!this.path || key !== this.pathGoal || this.pathT <= 0) {
+      this.pathGoal = key;
+      this.pathT = rand(5.5, 3.5);
+      const straight = nav.straightOk(this.pos.x, this.pos.z, gx, gz);
+      this.path = straight ? null : nav.findPath(this.pos.x, this.pos.z, gx, gz);
+      this.pathIdx = 0;
+      if (this.path && this.path.length > 1 && nav.straightOk(this.pos.x, this.pos.z, this.path[1].x, this.path[1].z)) this.pathIdx = 1;
+    }
+    if (!this.path) return;
+    while (this.pathIdx < this.path.length && Math.hypot(this.path[this.pathIdx].x - this.pos.x, this.path[this.pathIdx].z - this.pos.z) < 6.5) this.pathIdx++;
+    if (this.pathIdx >= this.path.length) this.path = null;
+  }
+
+  pickGoalOffset() {
+    if (this.role === 'support') return { x: rand(4, -4), z: rand(4, -4) };
+    if (this.role === 'flank') {
+      const a = (this.squad / 4) * Math.PI * 2 + Math.PI * 0.5;
+      return { x: Math.cos(a) * 22, z: Math.sin(a) * 22 };
+    }
+    const a = (this.squad / 4) * Math.PI * 2;
+    return { x: Math.cos(a) * 9, z: Math.sin(a) * 9 };
+  }
+
+  idealRange() {
+    const cat = this.def.cat;
+    if (cat === 'smg') return 17;
+    if (cat === 'shotgun') return 11;
+    if (cat === 'sniper') return 80;
+    if (cat === 'lmg') return 44;
+    return 34;
+  }
+
+  engageRange() {
+    const cat = this.def.cat;
+    if (cat === 'sniper') return 190;
+    if (cat === 'lmg') return 125;
+    if (cat === 'smg' || cat === 'shotgun') return 72;
+    return 115;
+  }
+
+  // Pick a piece of cover that sits between us and the threat.
+  seekCover(threatPos, dt) {
+    if (this.coverCd > 0) return;
+    this.coverCd = 0.55;
+    const g = this.game;
+    if (!g.cover) return;
+    const best = g.cover.bestCover(this.pos, threatPos, 26);
+    this.coverSpot = best ? { x: best.x, z: best.z } : null;
+  }
+
+  // Thrown explosives for targets tucked behind cover.
+  tryGrenade(dt) {
+    const g = this.game;
+    if (this.grenadeCd > 0 || !this.target) return;
+    const t = this.target;
+    const d = this.targetDist;
+    if (d < 7 || d > 26) return;
+    const visible = this.los;
+    if (visible && Math.random() > 0.3) return;
+    if (this.suppressed > 0.7) return;
+    this.grenadeCd = rand(34, 18);
+    const eye = this.pos.clone().setY(this.pos.y + 1.5);
+    const aim = t === g.player ? t.pos.clone().setY(t.pos.y + 0.4) : t.pos.clone().setY(t.pos.y + 0.4);
+    const dir = aim.sub(eye).normalize();
+    dir.y += clamp(d / 60, 0, 0.4);
+    g.effects.throwGrenade(eye, dir, {
+      speed: 15, fuse: 2.6, radius: 8, damage: 90, team: this.team, owner: this,
+    });
+    g.audio?.click();
   }
 
   thinkVehicle(dt) {
@@ -219,17 +437,44 @@ export class Bot {
     if (this.mountCd > 0) return;
     this.mountCd = rand(7, 3);
     if (!g.vehicleManager) return;
-    if (this.target && this.targetDist < 55) { this.mount = null; return; }
     const goal = this.goal || g.match?.objectiveFor(this);
-    if (!goal) return;
+    if (!goal) { this.mount = null; return; }
+
     const gd = Math.hypot(goal.x - this.pos.x, goal.z - this.pos.z);
+    const crossing = g.terrain.waterY > -30 && this.waterBetween(goal);
+
+    // Boats first: swimming is slow, so a boat across open water is worth the detour.
+    if (crossing && !this.swimming) {
+      const boat = g.vehicleManager.findBoat(this, 260);
+      if (boat) { this.mount = boat; return; }
+    }
+    if (crossing) { this.mount = null; return; }
+    if (this.target && this.targetDist < 55) { this.mount = null; return; }
     if (gd < 80) { this.mount = null; return; }
     if (g.vehicleManager.countCrewed(this.team) >= 3) { this.mount = null; return; }
     this.mount = g.vehicleManager.claimFor(this);
   }
 
+  // True when a straight line to the goal crosses deep water.
+  waterBetween(goal) {
+    const t = this.game.terrain;
+    if (t.waterY <= -30) return false;
+    const dx = goal.x - this.pos.x, dz = goal.z - this.pos.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 1) return false;
+    const steps = Math.min(24, Math.max(4, Math.round(len / 25)));
+    let deep = 0;
+    for (let i = 1; i < steps; i++) {
+      const f = i / steps;
+      const h = t.height(this.pos.x + dx * f, this.pos.z + dz * f);
+      if (h < t.waterY - 1.3) deep++;
+    }
+    return deep >= 2;
+  }
+
   boardVehicle(vehicle, seat) {
     if (!vehicle || !vehicle.board(this, seat)) { this.mount = null; return; }
+    if (vehicle.team === 'neutral') vehicle.team = this.team;
     this.vehicle = vehicle;
     this.seat = seat;
     this.mount = null;
@@ -263,22 +508,79 @@ export class Bot {
     this.pos.copy(v.pos);
     this.pos.y = v.pos.y;
     this.think -= dt;
+    this.fireCd -= dt;
+    this.grenadeCd -= dt;
     if (this.think <= 0) {
-      this.think = rand(0.4, 0.24);
+      this.think = rand(0.4, 0.22);
       this.acquire();
     }
-    this.fireCd -= dt;
+
+    // Passengers step out when the ride is parked or has no driver left.
+    if (this.seat !== 'driver') {
+      const gd2 = this.goal ? Math.hypot(this.goal.x - v.pos.x, this.goal.z - v.pos.z) : 999;
+      const foe = this.target && this.targetDist < 70;
+      if (!v.driver || (gd2 < 55 && !foe)) {
+        this.leaveVehicle(false);
+        this.mountCd = rand(14, 8);
+        return;
+      }
+    }
+
+    // A ground vehicle that has been pinned for a while (shoreline, cliff, wreck)
+    // is useless: get out and walk instead of riding it forever.
+    if (v.type !== 'boat' && v.type !== 'heli' && this.seat === 'driver') {
+      const moving = Math.abs(v.speed) > 1.1;
+      this.vehStuckT = moving ? 0 : (this.vehStuckT || 0) + dt;
+      const goal = this.goal;
+      const cross = goal && this.waterBetween(goal);
+      const goal2 = this.goal;
+      const gd = goal2 ? Math.hypot(goal2.x - v.pos.x, goal2.z - v.pos.z) : 999;
+      const enemyNear = this.target && this.targetDist < 60;
+      if (this.vehStuckT > 3.5 || (cross && Math.abs(v.speed) < 2.5) || (gd < 62 && !enemyNear)) {
+        this.vehStuckT = 0;
+        this.leaveVehicle(false);
+        this.mountCd = rand(18, 11);
+        return;
+      }
+    }
+
+    // Step off a boat once it reaches the shore or has delivered us close enough.
+    if (v.type === 'boat' && this.seat === 'driver') {
+      const goal = this.goal;
+      const gd = goal ? Math.hypot(goal.x - v.pos.x, goal.z - v.pos.z) : 999;
+      const aheadH = g.terrain.height(
+        v.pos.x - Math.sin(v.yaw) * 12,
+        v.pos.z - Math.cos(v.yaw) * 12
+      );
+      const aground = g.terrain.height(v.pos.x, v.pos.z) > g.terrain.waterY - 0.9;
+      if (aground || (gd < 55 && aheadH > g.terrain.waterY - 1.6)) {
+        this.leaveVehicle(false);
+        // Step onto the nearest dry ground.
+        for (let r = 3; r <= 12; r += 3) {
+          for (let a = 0; a < 6; a++) {
+            const ang = (a / 6) * Math.PI * 2;
+            const x = this.pos.x + Math.cos(ang) * r, z = this.pos.z + Math.sin(ang) * r;
+            if (g.terrain.height(x, z) > g.terrain.waterY + 0.3) {
+              this.pos.set(x, g.terrain.height(x, z), z);
+              this.soldier.root.position.copy(this.pos);
+              return;
+            }
+          }
+        }
+      }
+    }
   }
 
   // Called by the vehicle every frame while this bot holds the driver seat.
-  vehicleDrive(v) {
+  vehicleDrive(v, dt = 1 / 60) {
     const g = this.game;
+    const t = g.terrain;
     const ctl = { throttle: 0, steer: 0, lift: 0 };
     this.stuckT = this.stuckT || 0;
     this.reverseT = this.reverseT || 0;
 
     if (this.reverseT > 0) {
-      this.reverseT -= 1 / 60;
+      this.reverseT -= dt;
       ctl.throttle = -0.7;
       ctl.steer = this.reverseSign || 1;
       if (v.type === 'heli') ctl.lift = 0.4;
@@ -287,13 +589,18 @@ export class Bot {
 
     const goal = this.goal || g.match?.objectiveFor(this);
     if (!goal) return ctl;
-    const dx = goal.x - v.pos.x, dz = goal.z - v.pos.z;
+    let tx = goal.x, tz = goal.z;
+    if (v.type === 'boat') {
+      const shore = this.shoreNear(goal);
+      if (shore) { tx = shore.x; tz = shore.z; }
+    }
+    const dx = tx - v.pos.x, dz = tz - v.pos.z;
     const d = Math.hypot(dx, dz);
     const want = Math.atan2(-dx, -dz);
     const err = shortestAngle(v.yaw, want);
 
     if (v.type === 'heli') {
-      const cruise = g.terrain.height(v.pos.x, v.pos.z) + 16;
+      const cruise = t.height(v.pos.x, v.pos.z) + 18;
       ctl.steer = clamp(err * 1.6, -1, 1);
       ctl.throttle = d > 45 ? 0.85 : 0.25;
       ctl.lift = clamp((cruise - v.pos.y) * 0.16, -1, 1);
@@ -303,25 +610,60 @@ export class Bot {
     if (Math.abs(err) > 0.55) { ctl.steer = clamp(err * 2.2, -1, 1); ctl.throttle = d > 25 ? 0.4 : 0; }
     else { ctl.steer = clamp(err * 1.8, -1, 1); ctl.throttle = d > 18 ? 1 : 0; }
 
-    // Look ahead: water or a bank ahead, so turn towards the higher shoulder.
-    const ahead = 16;
-    const ax = v.pos.x - Math.sin(v.yaw) * ahead, az = v.pos.z - Math.cos(v.yaw) * ahead;
-    const hAhead = g.terrain.height(ax, az);
-    const leftH = g.terrain.height(v.pos.x + Math.cos(v.yaw) * 18, v.pos.z - Math.sin(v.yaw) * 18);
-    const rightH = g.terrain.height(v.pos.x - Math.cos(v.yaw) * 18, v.pos.z + Math.sin(v.yaw) * 18);
-    if (hAhead < g.terrain.waterY + 0.8 || g.terrain.slope(ax, az) > 0.42) {
-      ctl.steer = leftH >= rightH ? 1 : -1;
-      ctl.throttle = 0.45;
+    if (v.type === 'boat') {
+      // Stay in deep water and only stop when we are close to our landing.
+      for (const len of [12, 24, 40]) {
+        const ax = v.pos.x - Math.sin(v.yaw) * len, az = v.pos.z - Math.cos(v.yaw) * len;
+        if (t.height(ax, az) > t.waterY - 1.4) {
+          const lh = t.height(v.pos.x + Math.cos(v.yaw) * 20, v.pos.z - Math.sin(v.yaw) * 20);
+          const rh = t.height(v.pos.x - Math.cos(v.yaw) * 20, v.pos.z + Math.sin(v.yaw) * 20);
+          ctl.steer = lh <= rh ? 1 : -1;
+          ctl.throttle = 0.35;
+          break;
+        }
+      }
+      if (d < 12) ctl.throttle = 0;
+      return ctl;
     }
 
-    // Stuck against terrain or wreckage: back up and try a different line.
+    // Look further and further ahead: water, a steep bank or a wreck means turn
+    // towards whichever shoulder is higher and flatter.
+    let danger = 0;
+    for (const len of [11, 20, 32, 46]) {
+      const ax = v.pos.x - Math.sin(v.yaw) * len, az = v.pos.z - Math.cos(v.yaw) * len;
+      if (t.height(ax, az) < t.waterY + 1.0 || t.slope(ax, az) > 0.45) { danger = len; break; }
+    }
+    if (danger) {
+      const side = danger * 0.9;
+      const lx = v.pos.x + Math.cos(v.yaw) * side, lz = v.pos.z - Math.sin(v.yaw) * side;
+      const rx = v.pos.x - Math.cos(v.yaw) * side, rz = v.pos.z + Math.sin(v.yaw) * side;
+      const lScore = t.height(lx, lz) - t.slope(lx, lz) * 60;
+      const rScore = t.height(rx, rz) - t.slope(rx, rz) * 60;
+      ctl.steer = lScore >= rScore ? 1 : -1;
+      ctl.throttle = 0.5;
+    }
+
+    // Wedged against terrain or wreckage: reverse and take another line.
     if (ctl.throttle > 0.1 && Math.abs(v.speed) < 0.9) {
-      this.stuckT += 1 / 60;
+      this.stuckT += dt;
       if (this.stuckT > 1.4) { this.stuckT = 0; this.reverseT = 1.2; this.reverseSign = Math.random() < 0.5 ? 1 : -1; }
     } else {
-      this.stuckT = Math.max(0, this.stuckT - 1 / 30);
+      this.stuckT = Math.max(0, this.stuckT - dt * 2);
     }
     return ctl;
+  }
+
+  // A navigable water point close to a land objective, used as the boat's landing.
+  shoreNear(goal) {
+    const t = this.game.terrain;
+    for (let r = 10; r <= 100; r += 10) {
+      for (let a = 0; a < 8; a++) {
+        const ang = (a / 8) * Math.PI * 2;
+        const x = goal.x + Math.cos(ang) * r, z = goal.z + Math.sin(ang) * r;
+        if (t.height(x, z) < t.waterY - 1.6) return { x, z };
+      }
+    }
+    return null;
   }
 
   // Called by the vehicle: where to shoot and whether to pull the trigger.
@@ -366,38 +708,80 @@ export class Bot {
     let best = null;
     let bestScore = Infinity;
     const eye = this.eye;
+    const range = this.def.cat === 'sniper' ? 280 : 210;
+    const halfFov = 1.35; // ~155 degree cone, plus close-range awareness
+
+    const scoreOf = (dist, isPlayer, obj) => {
+      let score = dist;
+      if (isPlayer) score *= 0.9;
+      if (obj === this.target) score *= 0.7;
+      // Someone shooting at us is the priority.
+      if (obj === this.lastAttacker) score *= 0.55;
+      if (obj.suppressed > 0.4) score *= 1.25;
+      return score;
+    };
+
+    const consider = (obj, isPlayer) => {
+      const d = this.pos.distanceTo(obj.pos);
+      if (d > range) return;
+      // Field of view check before the expensive terrain trace.
+      if (d > 16) {
+        const bearing = Math.atan2(obj.pos.x - this.pos.x, obj.pos.z - this.pos.z);
+        if (Math.abs(shortestAngle(this.faceYaw, bearing)) > halfFov) return;
+      }
+      const score = scoreOf(d, isPlayer, obj);
+      if (score >= bestScore) return;
+      const targetPoint = isPlayer
+        ? obj.eyePos().add(new THREE.Vector3(0, -0.25, 0))
+        : obj.pos.clone().setY(obj.pos.y + 1.25);
+      if (!g.terrain.lineOfSight(eye, targetPoint, 4)) return;
+      best = obj; bestScore = score;
+    };
 
     for (const b of g.bots) {
-      if (!b.alive || b.team === this.team) continue;
-      const d = this.pos.distanceTo(b.pos);
-      if (d > 230) continue;
-      const score = d * (b === this.target ? 0.75 : 1);
-      if (score < bestScore) {
-        const canSee = g.terrain.lineOfSight(eye, b.pos.clone().setY(b.pos.y + 1.3), 4);
-        if (canSee) { best = b; bestScore = score; }
-      }
+      if (!b.alive || b.team === this.team || b === this) continue;
+      consider(b, false);
     }
-
     const p = g.player;
-    if (!p.dead && p.team !== this.team) {
-      const d = this.pos.distanceTo(p.pos);
-      if (d < 200) {
-        const canSee = g.terrain.lineOfSight(eye, p.eyePos(), 4);
-        if (canSee && d * 0.85 < bestScore) {
-          best = p; bestScore = d * 0.85;
-        }
-      }
-    }
+    if (!p.dead && p.team !== this.team) consider(p, true);
 
     if (best) {
-      if (best !== this.target) this.reaction = rand(0.55, 0.18) * (1.6 - this.skill);
+      if (best !== this.target) {
+        this.reaction = rand(0.5, 0.16) * (1.5 - this.skill);
+        this.alertPos = { x: best.pos.x, z: best.pos.z };
+        this.alertT = Math.max(this.alertT, 4);
+        // Shout a contact to the rest of the squad.
+        for (const o of g.bots) {
+          if (o === this || !o.alive || o.team !== this.team) continue;
+          if (Math.hypot(o.pos.x - this.pos.x, o.pos.z - this.pos.z) < 45) {
+            o.alertPos = { x: best.pos.x, z: best.pos.z };
+            o.alertT = Math.max(o.alertT, 5);
+            if (!o.target && o.faceYaw !== undefined) {
+              o.faceYaw = Math.atan2(best.pos.x - o.pos.x, best.pos.z - o.pos.z);
+              o.scanBase = null;
+            }
+          }
+        }
+      }
       this.target = best;
-      this.targetDist = bestScore;
+      this.targetDist = this.pos.distanceTo(best.pos);
       this.los = true;
     } else {
+      // Lose the target but keep hunting the last known position.
+      if (this.target) this.memory = { x: this.target.pos.x, z: this.target.pos.z, t: 8 };
       this.target = null;
       this.los = false;
       this.targetDist = 999;
+    }
+  }
+
+  alertAllies(pos, radius = 80) {
+    for (const o of this.game.bots) {
+      if (o === this || !o.alive || o.team !== this.team) continue;
+      if (Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z) < radius) {
+        o.alertPos = { x: pos.x, z: pos.z };
+        o.alertT = Math.max(o.alertT, 7);
+      }
     }
   }
 
@@ -408,49 +792,71 @@ export class Bot {
   tryShoot(dt) {
     if (this.reloadT > 0) return;
     if (this.ammo <= 0) { this.reloadIfNeeded(); return; }
-    if (this.targetDist > 95) return;
+    if (this.swimming) return;
+    const range = this.engageRange();
+    if (this.targetDist > range) return;
     if (this.fireCd > 0) return;
 
     const t = this.target;
     if (!t || (t !== this.game.player && !t.alive)) return;
 
+    const g = this.game;
     const dist = this.targetDist;
     const origin = this.pos.clone().setY(this.pos.y + 1.45);
 
-    // Lead the target and compensate for bullet drop.
-    const lead = t.vel ? t.vel.clone().multiplyScalar(dist / this.def.velocity).multiplyScalar(0.7) : new THREE.Vector3();
-    const aim = (t === this.game.player ? t.eyePos().add(new THREE.Vector3(0, -0.25, 0)) : t.pos.clone().setY(t.pos.y + 1.15)).add(lead);
+    // Aim for the head at closer ranges when the shooter is good.
+    const head = dist < 55 && Math.random() < (this.skill - 0.45) * 0.55;
+    const lead = t.vel ? t.vel.clone().multiplyScalar(dist / this.def.velocity).multiplyScalar(0.85) : new THREE.Vector3();
+    const base = t === g.player
+      ? t.eyePos().add(new THREE.Vector3(0, head ? 0 : -0.55, 0))
+      : t.pos.clone().setY(t.pos.y + (head ? 1.62 : 1.12));
+    const aim = base.add(lead);
     const dir = aim.sub(origin).normalize();
     // Gravity drop for this range: theta ~= g * d / (2 v^2).
     dir.y += (9.81 * dist) / (2 * this.def.velocity * this.def.velocity);
 
-    const moveFactor = 1 + (this.soldier ? 0 : 0);
-    const errBase = (0.0022 + dist * 0.00008) * (1.45 - this.skill) * (this.crouch > 0.5 ? 0.7 : 1) * moveFactor;
+    // Accuracy: skill, stance, suppression and the shooter's own movement.
+    const moving = Math.hypot(this.vel.x, this.vel.z) > 2.5 || this.debugSpeed > 3;
+    const errBase = (0.0016 + dist * 0.00006)
+      * (1.5 - this.skill)
+      * (this.crouch > 0.5 ? 0.62 : 1)
+      * (moving ? 1.5 : 1)
+      * (1 + this.suppressed * 1.2);
     dir.x += rand(errBase, -errBase);
     dir.y += rand(errBase, -errBase) * 0.7;
     dir.z += rand(errBase, -errBase);
     dir.normalize();
 
     this.ammo--;
-    this.game.effects.bullet({
+    g.effects.bullet({
       pos: origin.clone().addScaledVector(dir, 0.55), dir,
-      speed: this.def.velocity, damage: this.game.settings.botDamage * (this.def.damage / 33),
+      speed: this.def.velocity, damage: g.settings.botDamage * (this.def.damage / 33),
       team: this.team, owner: this, tracer: Math.random() < 0.45, weapon: this.weaponId,
+      headshot: head,
     });
 
     if (dist < 90) {
-      this.game.audio.gunshot(this.def.sound, this.pos);
-      this.game.effects.muzzleFlash(origin.clone().addScaledVector(dir, 0.5), dir);
+      g.audio.gunshot(this.def.sound, this.pos);
+      g.effects.muzzleFlash(origin.clone().addScaledVector(dir, 0.5), dir);
     }
     this.soldier.recoil = 1;
+    // Gunfire gives the position away to nearby enemies.
+    this.alertAllies(this.pos, 55);
+    for (const o of g.bots) {
+      if (!o.alive || o.team === this.team) continue;
+      if (Math.hypot(o.pos.x - this.pos.x, o.pos.z - this.pos.z) < 85) {
+        o.alertPos = { x: this.pos.x, z: this.pos.z };
+        o.alertT = Math.max(o.alertT, 5);
+      }
+    }
 
     // Burst control.
     if (this.burstLeft <= 0) {
       this.burstLeft = Math.floor(rand(6, 2));
-      this.fireCd = rand(0.9, 0.35) + dist * 0.002;
+      this.fireCd = rand(0.85, 0.3) + dist * 0.002 + (1 - this.skill) * 0.2;
     } else {
       this.burstLeft--;
-      this.fireCd = this.def.auto ? 60 / this.def.rpm * rand(1.2, 0.95) : rand(0.5, 0.2);
+      this.fireCd = this.def.auto ? 60 / this.def.rpm * rand(1.25, 0.95) : rand(0.5, 0.2);
     }
     this.reloadIfNeeded();
   }
@@ -459,7 +865,12 @@ export class Bot {
     if (!this.alive) return;
     this.hp -= amount;
     this.suppressed = Math.min(1, this.suppressed + amount / 180);
-    if (opts.from) this.lastAttacker = opts.owner;
+    if (opts.from) {
+      this.lastAttacker = opts.owner;
+      this.alertPos = { x: opts.from.x, z: opts.from.z };
+      this.alertT = Math.max(this.alertT, 6);
+      this.alertAllies(opts.from, 70);
+    }
     if (this.hp <= 0) this.die(opts);
   }
 

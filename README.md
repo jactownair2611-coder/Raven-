@@ -6,6 +6,7 @@ A large-scale, single-player battlefield shooter that runs entirely in the brows
 
 ![Deploy screen](docs/screenshot-menu.jpg)
 ![Battlefield](docs/screenshot-game.jpg)
+![Assault boat](docs/screenshot-boats.jpg)
 
 ## What this is
 
@@ -16,13 +17,16 @@ This is an original, from-scratch fan project inspired by Ravenfield: the same b
 - **Seven capture points per map** with contested capture, ticket bleed and announcer callouts
 - **Skinned soldiers** — every infantry unit is a skeleton-driven mesh with 16 bones, so gait, crouch, aim, lean and recoil animate the actual joints instead of rotating a block
 - **Destructible cover** — sandbag walls, concrete barriers, crates, fuel drums and stone walls are built around objectives, block bullets and line of sight, and break apart under fire or explosions (drums cook off)
-- **Bots that crew vehicles** — AI soldiers board tanks, jeeps and helicopters, drive them to objectives, man the turret and bail out when the hull is destroyed
+- **Bots that crew vehicles** — AI soldiers board tanks, jeeps, boats and helicopters, drive them to objectives, man the turret and bail out when the hull is destroyed or the ride is parked
+- **Swimming and boats** — soldiers swim at the surface, dive with C, climb out onto steep banks, and use fast assault boats to cross water; bots do all of this too
+- **Navigation grid AI** — bots plan real A* routes around lakes, cliffs and steep ridges instead of grinding along a shoreline, so pushes reach objectives from any map layout
+- **Vehicle chase camera** — riding a tank, jeep, boat or helicopter switches to a third-person camera that still looks wherever the mouse moves, and weapon slots stay usable in the seat
 - **JSON mods** — maps and weapons are loadable from `mods/*.json` with a schema-checked loader; see [MODDING.md](MODDING.md)
-- **Four hand-tuned maps** — Woodland Valley, Dust Basin, Frostline and Island Assault — each with its own terrain generator, palette, flora and lighting
+- **Five maps** — Woodland Valley, Dust Basin, Frostline, Island Assault and the Harbor Siege mod map — each with its own terrain generator, palette, flora and lighting. Objectives are always snapped to dry, buildable ground, and the river maps have land causeways so infantry can always cross
 - **Five classes** (Assault, Support, Recon, Engineer, Breacher) and 20+ weapons with distinct ballistics, recoil, spread, penetration and reload timings
 - **Ballistic simulation** — projectile travel time, gravity drop, tracer rounds, headshot multipliers and material-aware impact effects
 - **Drivable vehicles** — main battle tanks with turret and cannon, armed jeeps and a flyable helicopter, each with armour, respawn timers and explosion damage
-- **Squad AI** — bots use line-of-sight perception, reaction times, target leading, bullet-drop compensation, suppression, burst control, strafing, crouching, squad orders and objective selection
+- **Squad AI** — bots use line-of-sight perception in a 155° cone, reaction times, target leading, bullet-drop compensation, suppression, burst control, strafing, crouching, cover seeking, grenade throws, contact memory, squad callouts, assault/support/flank roles, squad orders and objective selection
 - **Full HUD** — compass, rotating minimap, ticket bar, killfeed, capture bar, damage direction indicators, hitmarkers, stance and stamina
 - **Tactical map** (M) where you click to issue squad attack and defend orders
 - **Procedural audio** — every gunshot, explosion, footstep and UI sound is synthesised at runtime with WebAudio; no audio files
@@ -49,6 +53,8 @@ This is an original, from-scratch fan project inspired by Ravenfield: the same b
 | M | Tactical map |
 | Tab | Scoreboard |
 | Esc | Pause |
+
+Swimming: hold Shift to sprint-swim, C to dive, Space to rise. In a vehicle the same mouse look applies, 1-3 switch weapons and F gets out. If you die, the death screen has a Redeploy button.
 
 ## Running locally
 

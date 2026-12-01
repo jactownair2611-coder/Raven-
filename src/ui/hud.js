@@ -60,6 +60,14 @@ export class HUD {
         </div>
       </div>
 
+      <div id="deathScreen">
+        <div class="death-inner">
+          <h2>Killed in action</h2>
+          <div class="sub" id="deathSub">Respawning…</div>
+          <button class="btn" id="redeployBtn">Redeploy</button>
+        </div>
+      </div>
+
       <div id="mapOverlay">
         <h3>Tactical Map</h3>
         <canvas id="bigmap" width="760" height="760"></canvas>
@@ -71,7 +79,8 @@ export class HUD {
     for (const id of ['crosshair', 'hitmarker', 'vignette', 'lowhp', 'scope', 'dmgdir', 'tEagle', 'tRaven',
       'bEagle', 'bRaven', 'flagCount', 'killfeed', 'objective', 'toasts', 'hpText', 'hpFill', 'stamFill',
       'hpBar', 'stanceTag', 'wname', 'ammoCur', 'ammoRes', 'firemode', 'slots', 'squadOrder', 'capture',
-      'scoreboard', 'sbEagle', 'sbRaven', 'mapOverlay', 'compass', 'minimap', 'bigmap']) {
+      'scoreboard', 'sbEagle', 'sbRaven', 'mapOverlay', 'compass', 'minimap', 'bigmap',
+      'deathScreen', 'deathSub', 'redeployBtn']) {
       this.el[id] = document.getElementById(id);
     }
     this.compCtx = this.el.compass.getContext('2d');
@@ -85,6 +94,14 @@ export class HUD {
     this.mapOpen = false;
     this.scoreboardOpen = false;
     this.lastWeaponSlot = -1;
+
+    this.el.redeployBtn.addEventListener('click', () => {
+      const p = this.game.player;
+      if (!p || !p.dead) return;
+      p.respawnAt = 0;
+      this.game.match?.updateRespawns(0);
+      this.game.input.lock();
+    });
 
     this.el.bigmap.addEventListener('click', (e) => this.onMapClick(e));
     this.el.bigmap.addEventListener('mousemove', (e) => {
@@ -225,7 +242,15 @@ export class HUD {
 
     const scoped = p.def && p.def.sight === 'scope' && p.ads > 0.86;
     this.el.scope.style.display = scoped ? 'block' : 'none';
-    this.el.crosshair.style.opacity = (scoped || p.inVehicle || p.dead) ? '0' : '1';
+    this.el.crosshair.style.opacity = (scoped || p.dead) ? '0' : '1';
+    this.el.crosshair.classList.toggle('vehicle', !!p.inVehicle);
+    const dead = p.dead && !(g.match && g.match.ended);
+    this.el.deathScreen.classList.toggle('open', !!dead);
+    if (dead) {
+      this.el.deathSub.textContent = p.respawnAt > 0
+        ? `Respawning in ${Math.ceil(p.respawnAt)}s`
+        : 'Respawning…';
+    }
 
     this.hitTimer -= dt;
     if (this.hitTimer <= 0) this.el.hitmarker.style.opacity = '0';
@@ -236,7 +261,10 @@ export class HUD {
     this.el.hpText.textContent = Math.ceil(p.hp);
     this.el.hpBar.classList.toggle('low', hpPct < 0.35);
     this.el.stamFill.style.width = `${p.stamina}%`;
-    this.el.stanceTag.textContent = p.inVehicle ? `Vehicle · ${p.inVehicle.type.toUpperCase()}` : p.stance.charAt(0).toUpperCase() + p.stance.slice(1);
+    this.el.stanceTag.textContent = p.inVehicle
+      ? `Vehicle · ${p.inVehicle.type.toUpperCase()}`
+      : p.swimming ? 'Swimming'
+      : p.stance.charAt(0).toUpperCase() + p.stance.slice(1);
 
     const hurt = 1 - hpPct;
     this.el.vignette.style.opacity = String(clamp(hurt * 1.5 + p.hitFlash * 1.4, 0, 0.95));

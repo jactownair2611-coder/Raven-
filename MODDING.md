@@ -11,6 +11,12 @@ mods/
     blackout-arms.weapons.json      example weapon pack
 ```
 
+Water is optional on a custom map: set `terrain.water` above −30 and the game builds a water
+plane, spawns assault boats on the nearest deep water, lets everyone swim, and prices the
+water in the bot navigation grid. Any flag that lands in deep water is automatically moved to
+the closest dry, gently sloped ground when the map loads, so a mod map can never strand its
+objectives in a lake.
+
 Opening `mods/index.json` fails gracefully: the game still boots with the four stock maps
 and the vanilla arsenal, and the deployment panel shows `No mod packs loaded`.
 

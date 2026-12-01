@@ -26,7 +26,7 @@ export class Vehicle {
     this.yaw = yaw;
     this.speed = 0;
     this.vy = 0;
-    this.hp = type === 'tank' ? 900 : type === 'heli' ? 420 : 240;
+    this.hp = type === 'tank' ? 900 : type === 'heli' ? 420 : type === 'boat' ? 300 : 240;
     this.maxHp = this.hp;
     this.alive = true;
     this.driver = null;
@@ -37,7 +37,7 @@ export class Vehicle {
     this.respawn = 0;
     this.turretYaw = yaw;
     this.turretPitch = 0;
-    this.radius = type === 'tank' ? 3.4 : type === 'heli' ? 3.0 : 2.2;
+    this.radius = type === 'tank' ? 3.4 : type === 'heli' ? 3.0 : type === 'boat' ? 2.6 : 2.2;
     this.mesh = new THREE.Group();
     this.mesh.rotation.order = 'YXZ';
     game.scene.add(this.mesh);
@@ -85,6 +85,34 @@ export class Vehicle {
       this.turret = turret;
       this.muzzleY = 2.2;
       this.barrelLen = 6.4;
+    } else if (this.type === 'boat') {
+      // Rigid-hull assault boat: shallow hull, raked bow, console and a pintle MG.
+      add(this.mesh, new THREE.BoxGeometry(2.4, 0.8, 6.0), team, 0, 0.36, 0.2);
+      add(this.mesh, new THREE.BoxGeometry(2.5, 0.18, 6.1), 0x2b3337, 0, 0.78, 0.2);
+      add(this.mesh, new THREE.BoxGeometry(2.1, 0.55, 1.6), 0x33424a, 0, 0.55, -2.7, [-0.16, 0, 0]);
+      add(this.mesh, new THREE.BoxGeometry(2.0, 0.32, 1.2), 0x1f272b, 0, 0.52, 3.0);
+      add(this.mesh, new THREE.BoxGeometry(1.7, 0.12, 4.6), 0x3c474c, 0, 0.8, 0.3);
+      // Console and windscreen.
+      add(this.mesh, new THREE.BoxGeometry(1.1, 0.75, 0.5), 0x39454b, 0, 1.12, -0.9);
+      add(this.mesh, new THREE.BoxGeometry(1.15, 0.5, 0.06), 0x9fb4c0, 0, 1.5, -1.1, [0.28, 0, 0]);
+      // Bench seating.
+      add(this.mesh, new THREE.BoxGeometry(1.8, 0.22, 0.55), 0x2f383d, 0, 0.92, 1.1);
+      add(this.mesh, new THREE.BoxGeometry(1.8, 0.22, 0.55), 0x2f383d, 0, 0.92, 2.1);
+      // Outboard motors.
+      [-0.55, 0.55].forEach((x) => {
+        add(this.mesh, new THREE.BoxGeometry(0.42, 0.75, 0.5), 0x252b2e, x, 0.95, 3.35);
+        add(this.mesh, new THREE.BoxGeometry(0.3, 0.3, 0.22), 0x14181a, x, 0.45, 3.5);
+      });
+      // Pintle-mounted machine gun at the bow.
+      const mount = new THREE.Group();
+      mount.position.set(0, 1.05, -2.2);
+      add(mount, new THREE.CylinderGeometry(0.07, 0.07, 0.5, 8), dark, 0, 0.22, 0);
+      add(mount, new THREE.BoxGeometry(0.16, 0.16, 0.9), 0x282b2e, 0, 0.5, -0.32);
+      add(mount, new THREE.BoxGeometry(0.46, 0.34, 0.2), 0x33383b, 0, 0.46, 0.05);
+      this.mesh.add(mount);
+      this.turret = mount;
+      this.muzzleY = 1.6;
+      this.bobT = rand(6.28, 0);
     } else if (this.type === 'heli') {
       const body = add(this.mesh, new THREE.BoxGeometry(2.0, 1.7, 4.6), team, 0, 2.0, 0);
       add(this.mesh, new THREE.SphereGeometry(0.95, 10, 8), 0x24323b, 0, 2.2, 2.1).scale.set(0.85, 0.9, 1.0);
@@ -124,7 +152,7 @@ export class Vehicle {
   get crewed() { return !!(this.driver || this.gunner); }
 
   seats() {
-    if (this.type === 'tank') return ['driver', 'gunner'];
+    if (this.type === 'tank' || this.type === 'boat') return ['driver', 'gunner'];
     return ['driver'];
   }
 
@@ -162,9 +190,14 @@ export class Vehicle {
   }
 
   playerAim() {
+    // Aim at whatever the crosshair covers rather than the raw camera axis, so a
+    // chase camera still puts shells on the reticle.
+    const cam = this.game.camera;
     const dir = new THREE.Vector3();
-    this.game.camera.getWorldDirection(dir);
-    return { dir };
+    cam.getWorldDirection(dir);
+    const point = cam.position.clone().addScaledVector(dir, 240);
+    const muzzle = this.muzzleWorld();
+    return { dir: point.sub(muzzle).normalize() };
   }
 
   update(dt) {
@@ -178,9 +211,14 @@ export class Vehicle {
     const g = this.game;
 
     if (!this.crewed) {
-      // Settle onto the ground.
+      // Settle onto the ground, or float on the water.
       const gh = g.terrain.height(this.pos.x, this.pos.z);
-      if (this.type !== 'heli') this.pos.y = damp(this.pos.y, gh, 8, dt);
+      if (this.type === 'boat') {
+        this.bobT = (this.bobT || 0) + dt;
+        this.pos.y = damp(this.pos.y, g.terrain.waterY + 0.1 + Math.sin(this.bobT * 1.6) * 0.07, 4, dt);
+        this.mesh.rotation.x = damp(this.mesh.rotation.x, Math.sin(this.bobT * 1.1) * 0.02, 3, dt);
+        this.mesh.rotation.z = damp(this.mesh.rotation.z, Math.cos(this.bobT * 0.9) * 0.025, 3, dt);
+      } else if (this.type !== 'heli') this.pos.y = damp(this.pos.y, gh, 8, dt);
       this.turretYaw = damp(this.turretYaw, 0, 1.5, dt);
       if (this.turret) this.turret.rotation.y = this.turretYaw;
       this.sync();
@@ -191,11 +229,12 @@ export class Vehicle {
     const crew = this.seeker();
     const isPlayerCrew = playerAboard && (this.driver === g.player || this.gunner === g.player);
     const ctl = this.driver === g.player ? this.playerInput()
-      : this.driver && this.driver.vehicleDrive ? this.driver.vehicleDrive(this)
+      : this.driver && this.driver.vehicleDrive ? this.driver.vehicleDrive(this, dt)
       : { throttle: 0, steer: 0, lift: 0 };
 
     if (this.driver) {
       if (this.type === 'heli') this.updateHeli(dt, ctl);
+      else if (this.type === 'boat') this.updateBoat(dt, ctl);
       else this.updateGround(dt, ctl);
     } else {
       this.speed = damp(this.speed, 0, 2.5, dt);
@@ -221,7 +260,10 @@ export class Vehicle {
     }
 
     const gh = g.terrain.height(this.pos.x, this.pos.z);
-    if (this.type !== 'heli') {
+    if (this.type === 'boat') {
+      this.bobT = (this.bobT || 0) + dt;
+      this.pos.y = damp(this.pos.y, g.terrain.waterY + 0.1 + Math.sin(this.bobT * 1.6) * 0.06, 5, dt);
+    } else if (this.type !== 'heli') {
       this.pos.y = damp(this.pos.y, gh, 10, dt);
     }
     this.sync();
@@ -271,6 +313,42 @@ export class Vehicle {
     this.mesh.position.y = this.pos.y;
   }
 
+  updateBoat(dt, ctl) {
+    const g = this.game;
+    const throttle = ctl.throttle || 0;
+    const steer = ctl.steer || 0;
+    const maxSpeed = 26;
+
+    this.speed += throttle * 8.5 * dt;
+    this.speed -= this.speed * 0.85 * dt;
+    this.speed = clamp(this.speed, -maxSpeed * 0.32, maxSpeed);
+
+    if (Math.abs(this.speed) > 0.3) {
+      this.yaw += steer * 0.9 * dt * clamp(Math.abs(this.speed) / 9, 0.3, 1) * Math.sign(this.speed);
+    }
+
+    const nx = this.pos.x - Math.sin(this.yaw) * this.speed * dt;
+    const nz = this.pos.z - Math.cos(this.yaw) * this.speed * dt;
+    const hAhead = g.terrain.height(nx, nz);
+    // Boats only make way in water; running aground scrubs speed off fast.
+    if (hAhead < g.terrain.waterY - 0.45) {
+      this.pos.x = clamp(nx, -g.terrain.half + 12, g.terrain.half - 12);
+      this.pos.z = clamp(nz, -g.terrain.half + 12, g.terrain.half - 12);
+    } else {
+      this.speed *= 0.22;
+    }
+
+    this.bobT = (this.bobT || 0) + dt;
+    const plane = clamp(Math.abs(this.speed) / maxSpeed, 0, 1);
+    this.mesh.rotation.x = damp(this.mesh.rotation.x, -plane * 0.06 + Math.sin(this.bobT * 1.6) * 0.012, 4, dt);
+    this.mesh.rotation.z = damp(this.mesh.rotation.z, steer * plane * 0.16 + Math.cos(this.bobT * 1.2) * 0.018, 4, dt);
+    this.mesh.position.set(this.pos.x, this.pos.y, this.pos.z);
+
+    if (plane > 0.25 && Math.random() < plane * 0.5) {
+      g.effects?.spray?.(this.pos.clone().setY(g.terrain.waterY + 0.1));
+    }
+  }
+
   updateHeli(dt, ctl) {
     const throttle = ctl.throttle || 0;
     const yawIn = ctl.steer || 0;
@@ -307,6 +385,10 @@ export class Vehicle {
     }
     if (this.type === 'heli') {
       return out.set(this.pos.x, this.pos.y + 1.2, this.pos.z);
+    }
+    if (this.type === 'boat' && this.turret) {
+      this.mesh.updateMatrixWorld(true);
+      return this.turret.localToWorld(out.set(0, 0.5, -0.75));
     }
     this.mesh.updateMatrixWorld(true);
     return this.turret.localToWorld(out.set(0, 0.42, -0.68));
@@ -391,7 +473,8 @@ export class Vehicle {
     this.mesh.visible = true;
     this.speed = 0;
     this.vy = 0;
-    this.pos.y = this.game.terrain.height(this.pos.x, this.pos.z);
+    if (this.type === 'boat') this.pos.y = this.game.terrain.waterY + 0.1;
+    else this.pos.y = this.game.terrain.height(this.pos.x, this.pos.z);
     this.sync();
   }
 
@@ -425,8 +508,59 @@ export class VehicleManager {
       mk('jeep', 2, 10 * sign, i === 0 ? 0 : Math.PI);
       mk('jeep', -2, 18 * sign, i === 0 ? 0 : Math.PI);
       mk('heli', 26, 30 * sign, i === 0 ? 0 : Math.PI);
+
+      // Boats live on the nearest water and face the middle of the map.
+      const water = this.waterNear(f.x, f.z, 340);
+      if (water) {
+        const yawToCentre = Math.atan2(-(0 - water.x), -(0 - water.z));
+        for (const off of [0, 9]) {
+          const bx = water.x + Math.cos(yawToCentre + Math.PI / 2) * off;
+          const bz = water.z + Math.sin(yawToCentre + Math.PI / 2) * off;
+          const v = new Vehicle(this.game, 'boat', team, new THREE.Vector3(bx, this.game.terrain.waterY + 0.1, bz), yawToCentre);
+          this.vehicles.push(v);
+        }
+      }
     });
+
+    // A pair of neutral boats mid-map so either side can contest the water.
+    const midWater = this.waterNear(0, 0, 320);
+    if (midWater) {
+      const yawToCentre = Math.atan2(midWater.x, midWater.z);
+      for (const off of [-7, 7]) {
+        const v = new Vehicle(this.game, 'boat', 'neutral',
+          new THREE.Vector3(midWater.x + off, this.game.terrain.waterY + 0.1, midWater.z), yawToCentre + Math.PI / 2);
+        this.vehicles.push(v);
+      }
+    }
     return this.vehicles;
+  }
+
+  // Nearest deep-water sample around a point, searched in expanding rings.
+  waterNear(x0, z0, radius = 200) {
+    const t = this.game.terrain;
+    if (t.waterY <= -30) return null;
+    for (let r = 24; r <= radius; r += 22) {
+      for (let a = 0; a < 12; a++) {
+        const ang = (a / 12) * Math.PI * 2 + r * 0.11;
+        const x = x0 + Math.cos(ang) * r, z = z0 + Math.sin(ang) * r;
+        if (Math.abs(x) > t.half - 20 || Math.abs(z) > t.half - 20) continue;
+        if (t.height(x, z) < t.waterY - 2.4) return { x, z };
+      }
+    }
+    return null;
+  }
+
+  findBoat(bot, maxDist = 300) {
+    let best = null, bd = maxDist;
+    for (const v of this.vehicles) {
+      if (!v.alive || v.type !== 'boat') continue;
+      if (v.team !== bot.team && v.team !== 'neutral') continue;
+      const seats = v.freeSeats();
+      if (!seats.length) continue;
+      const d = v.pos.distanceTo(bot.pos);
+      if (d < bd) { bd = d; best = { vehicle: v, seat: seats[0] }; }
+    }
+    return best;
   }
 
   nearest(pos, maxDist = 4.5) {
@@ -444,6 +578,7 @@ export class VehicleManager {
     let best = null, bd = Infinity;
     for (const v of this.vehicles) {
       if (!v.alive || v.team !== bot.team) continue;
+      if (v.type === 'boat') continue;
       const seats = v.freeSeats();
       if (!seats.length) continue;
       // Fill a gunner seat on a tank somebody else is already driving.

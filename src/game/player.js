@@ -38,6 +38,8 @@ export class Player {
     this.sway = new THREE.Vector2();
     this.bob = 0;
     this.inVehicle = null;
+    this.swimming = false;
+    this.wading = false;
     this.holdBreath = 0;
     this.meleeCd = 0;
     this.throwCd = 0;
@@ -134,6 +136,7 @@ export class Player {
   }
 
   eyeHeight() {
+    if (this.swimming) return 1.02;
     return EYE[this.stance];
   }
 
@@ -201,19 +204,27 @@ export class Player {
       return;
     }
 
-    if (this.lastDamage > 7 && this.hp < this.maxHp) this.hp = Math.min(this.maxHp, this.hp + dt * 9);
+    if (this.lastDamage > 7 && this.hp < this.maxHp && !this.swimming) this.hp = Math.min(this.maxHp, this.hp + dt * 9);
 
-    if (this.inVehicle) { this.updateVehicleInput(dt); return; }
-
-    // ---- look ----
+    // ---- look (also drives the chase camera while riding) ----
     if (input.locked) {
-      const zoomScale = clamp(g.camera.fov / 78, 0.25, 1);
+      const zoomScale = this.inVehicle ? 1 : clamp(g.camera.fov / 78, 0.25, 1);
       const sens = this.sensitivity * (g.settings.sens / 50) * zoomScale;
       this.yaw -= input.mouse.dx * sens;
       this.pitch -= input.mouse.dy * sens * (g.settings.invertY ? -1 : 1);
-      this.pitch = clamp(this.pitch, -1.48, 1.48);
+      this.pitch = clamp(this.pitch, this.inVehicle ? -1.1 : -1.48, this.inVehicle ? 0.9 : 1.48);
       this.sway.x = lerp(this.sway.x, clamp(-input.mouse.dx * 0.06, -3, 3), 0.35);
       this.sway.y = lerp(this.sway.y, clamp(input.mouse.dy * 0.06, -3, 3), 0.35);
+    }
+
+    if (this.inVehicle) {
+      // Slots stay usable while riding so the weapon is ready on exit.
+      for (let i = 0; i < 3; i++) if (input.wasPressed(`Digit${i + 1}`)) this.equip(i);
+      const wheelIn = input.mouse.wheel;
+      if (wheelIn) this.equip((this.slot + (wheelIn > 0 ? 1 : 2)) % 3);
+      if (input.wasPressed('KeyF')) this.game.toggleVehicle();
+      this.updateVehicleInput(dt);
+      return;
     }
 
     const aiming = input.mouse.right && this.reloadT <= 0;
@@ -238,6 +249,10 @@ export class Player {
     let speed = sprinting ? 6.6 : this.stance === 'crouch' ? 2.2 : this.stance === 'prone' ? 0.9 : 4.2;
     if (aiming) speed *= 0.55;
     if (this.stamina < 3) speed *= 0.6;
+    if (this.swimming) {
+      speed = (input.down('ShiftLeft') && this.stamina > 5 ? 4.4 : 2.6) * (aiming ? 0.7 : 1);
+      if (input.down('ShiftLeft') && this.stamina > 5) this.stamina = Math.max(0, this.stamina - dt * 9);
+    }
 
     const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
     let mx = -sinY * f + cosY * s;
@@ -257,9 +272,14 @@ export class Player {
     const nz = this.pos.z + this.vel.z * dt;
     const gh = g.terrain.height(nx, nz);
     const slope = g.terrain.slope(nx, nz);
+    const waterY = g.terrain.waterY;
+    const hasWater = waterY > -30;
+    const wading = hasWater && gh < waterY - 0.35;
     const canStep = gh - this.pos.y < 0.75;
-    if (canStep && slope < 0.62 && gh > g.terrain.waterY - 0.4) {
-      this.pos.x = nx; this.pos.z = nz;
+    const climbingOut = this.swimming && hasWater && gh > waterY - 1.3 && gh - this.pos.y < 2.0;
+    if (wading || climbingOut || (canStep && slope < 0.62 && (!hasWater || gh > waterY - 0.4))) {
+      this.pos.x = clamp(nx, -g.terrain.half + 8, g.terrain.half - 8);
+      this.pos.z = clamp(nz, -g.terrain.half + 8, g.terrain.half - 8);
       g.cover?.pushOut(this.pos, 0.38);
     } else {
       // Slide along terrain that is too steep.
@@ -270,21 +290,40 @@ export class Player {
       this.pos.z -= (gz / gl) * 3 * dt;
     }
 
-    // Gravity, jumping, fall damage.
-    if (input.down('Space') && this.pos.y <= gh + 0.05 && this.stamina > 8) {
-      this.vel.y = 5.4;
-      this.stamina -= 6;
-      this.game.audio.footstep(g.terrain.surfaceAt(this.pos.x, this.pos.z), this.pos);
-    }
-    this.vel.y -= 22 * dt;
-    this.pos.y += this.vel.y * dt;
-    if (this.pos.y <= gh) {
-      if (this.vel.y < -9) {
-        this.takeDamage(clamp((-this.vel.y - 9) * 5.5, 0, 90), null, null);
-        this.game.audio.land(this.pos);
-      }
-      this.pos.y = gh;
+    // ---- swimming / wading ----
+    const depthHere = hasWater ? waterY - g.terrain.height(this.pos.x, this.pos.z) : 0;
+    this.swimming = hasWater && depthHere > 1.15;
+    this.wading = hasWater && depthHere > 0.2 && !this.swimming;
+    if (this.swimming) {
+      // Float with the head and shoulders above the surface.
+      const surface = waterY - 0.55;
+      const diveWanted = input.down('KeyC') ? 1 : 0;
+      const riseWanted = input.down('Space') && this.stamina > 4 ? 1 : 0;
+      const targetY = surface - diveWanted * 0.9 + riseWanted * 0.55;
+      this.pos.y = damp(this.pos.y, targetY, 5, dt);
       this.vel.y = 0;
+      this.stance = 'stand';
+      this.lastStep = this.walkPhase;
+      if (Math.random() < dt * 1.6) {
+        this.game.audio.burst({ dur: 0.2, freq: 260, gain: 0.07, pos: this.pos, sweep: 0.4 });
+      }
+    } else {
+      // Gravity, jumping, fall damage.
+      if (input.down('Space') && this.pos.y <= gh + 0.05 && this.stamina > 8) {
+        this.vel.y = 5.4;
+        this.stamina -= 6;
+        this.game.audio.footstep(g.terrain.surfaceAt(this.pos.x, this.pos.z), this.pos);
+      }
+      this.vel.y -= 22 * dt;
+      this.pos.y += this.vel.y * dt;
+      if (this.pos.y <= gh) {
+        if (this.vel.y < -9) {
+          this.takeDamage(clamp((-this.vel.y - 9) * 5.5, 0, 90), null, null);
+          this.game.audio.land(this.pos);
+        }
+        this.pos.y = gh;
+        this.vel.y = 0;
+      }
     }
 
     // Lean.
@@ -294,7 +333,7 @@ export class Player {
     // Footsteps.
     const hspeed = Math.hypot(this.vel.x, this.vel.z);
     this.walkPhase += hspeed * dt * 1.9;
-    if (hspeed > 0.7 && this.walkPhase - this.lastStep > 2.4) {
+    if (!this.swimming && hspeed > 0.7 && this.walkPhase - this.lastStep > 2.4) {
       this.lastStep = this.walkPhase;
       this.game.audio.footstep(g.terrain.surfaceAt(this.pos.x, this.pos.z), this.pos);
       this.bloom = Math.min(1, this.bloom + 0.1);
@@ -561,15 +600,34 @@ export class Player {
   updateVehicleInput(dt) {
     const v = this.inVehicle;
     if (!v) return;
-    const cam = this.game.camera;
-    if (v.type === 'heli') {
-      cam.position.copy(v.pos).add(new THREE.Vector3(0, 3.2, 0)).addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(cam.quaternion), -13);
-    } else if (v.type === 'tank') {
-      cam.position.copy(v.pos).add(new THREE.Vector3(0, 4.6, 0)).addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(cam.quaternion), -9);
-    } else {
-      cam.position.copy(v.pos).add(new THREE.Vector3(0, 2.6, 0)).addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(cam.quaternion), -8);
-    }
+    const g = this.game, cam = g.camera;
+    this.gunGroup.visible = false;
+    this.muzzleLight.intensity = 0;
+
+    const dist = v.type === 'tank' ? 15 : v.type === 'heli' ? 20 : v.type === 'boat' ? 13 : 11;
+    const height = v.type === 'heli' ? 4.2 : v.type === 'tank' ? 4.0 : v.type === 'boat' ? 3.0 : 2.7;
+
+    cam.rotation.order = 'YXZ';
     cam.rotation.set(this.pitch, this.yaw, 0);
+    const fwd = new THREE.Vector3(0, 0, -1).applyEuler(cam.rotation);
+    const pivot = v.pos.clone().setY(v.pos.y + height);
+    cam.position.copy(pivot).addScaledVector(fwd, -dist);
+
+    // Keep the chase camera above ground and above the waterline.
+    let floorY = g.terrain.height(cam.position.x, cam.position.z) + 1.1;
+    if (g.terrain.waterY > -30) floorY = Math.max(floorY, g.terrain.waterY + 1.1);
+    if (cam.position.y < floorY) cam.position.y = floorY;
+
+    // Lean the view towards the vehicle so the chase cam reads as a follow cam.
+    const heightErr = (pivot.y - cam.position.y) / Math.max(1, dist);
+    cam.rotation.set(this.pitch + clamp(heightErr * 0.22, -0.18, 0.18), this.yaw, 0);
+
+    if (Math.abs(cam.fov - 78) > 0.05) {
+      cam.fov = damp(cam.fov, 78, 12, dt);
+      cam.updateProjectionMatrix();
+    }
+    this.viewKick.set(0, 0, 0);
+    this.kickRot.set(0, 0);
   }
 }
 

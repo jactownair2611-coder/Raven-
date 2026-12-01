@@ -274,6 +274,29 @@ export class CoverManager {
     }
   }
 
+  // Best spot to crouch behind, on the far side from a threat.
+  bestCover(pos, from = null, maxDist = 24) {
+    let best = null, bestScore = -Infinity;
+    for (const p of this.pieces) {
+      if (p.destroyed) continue;
+      const d = Math.hypot(p.center.x - pos.x, p.center.z - pos.z);
+      if (d > maxDist) continue;
+      let ax = 0, az = 1;
+      if (from) {
+        const dx = p.center.x - from.x, dz = p.center.z - from.z;
+        const l = Math.hypot(dx, dz) || 1;
+        ax = dx / l; az = dz / l;
+      }
+      const rad = Math.max(p.half.x, p.half.z) + 1.1;
+      const sx = p.center.x + ax * rad, sz = p.center.z + az * rad;
+      const sd = Math.hypot(sx - pos.x, sz - pos.z);
+      if (sd > maxDist + 8) continue;
+      const score = 24 - sd - d * 0.18;
+      if (score > bestScore) { bestScore = score; best = { piece: p, x: sx, z: sz }; }
+    }
+    return best;
+  }
+
   // Push a moving body (player, bot) out of solid cover.
   pushOut(pos, radius = 0.4) {
     for (const p of this.pieces) {

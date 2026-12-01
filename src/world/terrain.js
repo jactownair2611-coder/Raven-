@@ -78,7 +78,11 @@ export class Terrain {
     if (t.valley > 0) {
       const riverX = Math.sin(z * 0.0042 + 1.2) * 70 + Math.sin(z * 0.011) * 18;
       const dist = Math.abs(x - riverX);
-      h -= smoothstep(90, 0, dist) * 13 * t.valley;
+      // Two land causeways cross the river so infantry can always get across
+      // without swimming the whole width; boats still help everywhere else.
+      let bridge = 1;
+      for (const fz of [-130, 120]) bridge = Math.min(bridge, smoothstep(20, 46, Math.abs(z - fz)));
+      h -= smoothstep(64, 0, dist) * 11 * t.valley * bridge;
     }
 
     // Ridges and mountains ring the playable area.
@@ -94,7 +98,7 @@ export class Terrain {
 
     // Island falloff into the sea.
     if (this.map.id === 'island') {
-      h -= smoothstep(0.62, 1.06, d) * 46;
+      h -= smoothstep(0.78, 1.08, d) * 48;
       h += (fbm(x * 0.02, z * 0.02, 3, s + 5) - 0.5) * 4;
     }
 

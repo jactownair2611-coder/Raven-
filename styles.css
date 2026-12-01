@@ -412,3 +412,21 @@ input[type=range]::-webkit-slider-thumb {
   color: var(--muted);
   padding-top: 2px;
 }
+
+/* Vehicle reticle and death screen. */
+#crosshair.vehicle { --gap: 12px; opacity: .9; }
+#crosshair.vehicle .dot { width: 3px; height: 3px; }
+#crosshair.vehicle i.t, #crosshair.vehicle i.b, #crosshair.vehicle i.l, #crosshair.vehicle i.r { opacity: .55; }
+
+#deathScreen {
+  position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 45%, rgba(8, 12, 16, 0.55), rgba(6, 8, 10, 0.9));
+  pointer-events: none; z-index: 40;
+}
+#deathScreen.open { display: flex; pointer-events: auto; }
+.death-inner { text-align: center; }
+.death-inner h2 {
+  font-size: 30px; letter-spacing: .18em; text-transform: uppercase;
+  color: #e8b04f; margin: 0 0 8px; font-weight: 700;
+}
+.death-inner .sub { color: #9aa7b2; font-size: 13px; letter-spacing: .08em; margin-bottom: 22px; }

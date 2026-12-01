@@ -91,6 +91,7 @@ export class Scenery {
   }
 
   build() {
+    this.snapFlagsToLand();
     this.buildTrees();
     this.buildRocks();
     this.buildBushes();
@@ -102,6 +103,31 @@ export class Scenery {
   }
 
   ground(x, z) { return this.terrain.height(x, z); }
+
+  // Objectives must sit on dry, buildable ground. The procedural terrain put a
+  // few capture points inside a lake, which made bots swim to them forever.
+  snapFlagsToLand() {
+    const wy = this.terrain.waterY;
+    if (!(wy > -30)) return;
+    const half = this.map.halfSize;
+    const dry = (x, z) => {
+      const h = this.terrain.height(x, z);
+      return h > wy + 1.6 && h < 105 && this.terrain.slope(x, z) < 0.34;
+    };
+    for (const f of this.map.flags) {
+      if (dry(f.x, f.z)) continue;
+      let found = null;
+      for (let r = 10; r <= 150 && !found; r += 10) {
+        for (let a = 0; a < 16; a++) {
+          const ang = (a / 16) * Math.PI * 2;
+          const x = clamp(f.x + Math.cos(ang) * r, -half + 20, half - 20);
+          const z = clamp(f.z + Math.sin(ang) * r, -half + 20, half - 20);
+          if (dry(x, z)) { found = { x, z }; break; }
+        }
+      }
+      if (found) { f.x = found.x; f.z = found.z; }
+    }
+  }
 
   buildTrees() {
     const t = this.map.flora;

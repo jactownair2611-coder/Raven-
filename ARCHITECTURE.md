@@ -16,7 +16,8 @@ index.html
         └── start(config)
               ├── world/maps.js     map definition lookup
               ├── world/terrain.js  heightfield, water, mountains
-              ├── world/scenery.js  flora, bases, flags
+              ├── world/scenery.js  flora, bases, flags (snapped to dry land)
+        ├── world/nav.js      coarse A* navigation grid for bots
               ├── game/effects.js   bullets, impacts, explosions, smoke
               ├── game/cover.js     destructible cover pieces and their manager
               ├── game/vehicles.js  vehicles, crew seats and their manager
@@ -37,7 +38,11 @@ index.html
 
 ## AI
 
-Bots maintain a perception pass per update: candidate enemies are scored by distance, filtered by terrain line of sight, then a reaction timer gates acquisition. Firing leads the target, compensates for gravity drop and applies skill-scaled angular error. Movement is objective-driven with squad assignments, separation forces and terrain-slope limits.
+Bots maintain a perception pass per update: candidate enemies are scored by distance, threat history, suppression and recency, filtered by a 155° field of view and a terrain line-of-sight trace, then a reaction timer gates acquisition. Contacts are remembered for several seconds, shouted to nearby allies, and pursued when they break line of sight. Firing leads the target, compensates for gravity drop and applies skill-scaled angular error with occasional headshots.
+
+Movement is objective-driven with squad assignments, roles (assault, support, flank), strafing, range keeping, cover seeking, grenade throws when a target hides, and separation forces. `world/nav.js` builds a coarse 8 m A* grid at map start, pricing water at roughly 3.6× land, cliffs at 6.5× and map edges as impassable. Bots replan every few seconds, string-pull the route into a handful of waypoints, and only swim when a detour would cost more than the crossing. That is what stops a whole team from spending a match in a lake.
+
+Swimming bots float at the waterline (`waterY − 0.62`), cannot fire, and ignore the slope limit while climbing a bank so they can always get out. Vehicle crews check for water between them and the objective, prefer boats for crossings, refuse to drive loaded vehicles into water, and dismount a pinned or parked vehicle instead of riding it forever.
 
 ## Soldiers and animation
 
@@ -59,13 +64,15 @@ squash and sink, leaving a low pile that no longer blocks.
 
 ## Vehicle crews
 
-Vehicles expose seats (`driver`, plus `gunner` on tanks). A seat holds either the player or a
+Vehicles expose seats (`driver`, plus `gunner` on tanks and boats). A seat holds either the player or a
 bot. Control is a small object — `throttle`, `steer`, `lift` — produced by the player input
 mapper or by `Bot.vehicleDrive()`. Aiming is a direction vector: the player's camera, or a
 bot's predicted target point. The turret damps towards that direction and the cannon fires
 along the actual barrel axis, so a bot gunner hits what its turret points at. Bots claim a
 vehicle when their objective is more than 80 m away, hide their infantry model while aboard,
-and leave the seat when the hull is destroyed.
+and leave the seat when the hull is destroyed, the vehicle is parked at the objective, or it
+has been stuck for a few seconds. A boat seats a driver and a gunner, floats on idle, bobs and
+rolls while moving, and scrubs speed when it runs aground.
 
 ## Mods
 

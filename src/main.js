@@ -5,6 +5,7 @@ import { AudioEngine } from './core/audio.js';
 import { getMap } from './world/maps.js';
 import { Terrain } from './world/terrain.js';
 import { Scenery } from './world/scenery.js';
+import { NavGrid } from './world/nav.js';
 import { Effects } from './game/effects.js';
 import { Player } from './game/player.js';
 import { VehicleManager } from './game/vehicles.js';
@@ -107,6 +108,7 @@ class Game {
 
     this.world = new Scenery(this, this.terrain);
     this.scene.add(this.world.build());
+    this.nav = new NavGrid(this.terrain);
 
     this.effects = new Effects(this);
     this.cover = new CoverManager(this);
@@ -139,6 +141,7 @@ class Game {
 
     this.state = 'playing';
     this.paused = false;
+    this.player.swimming = false;
     this.hasLocked = false;
     this.mapOpen = false;
     this.time = 0;
@@ -152,6 +155,7 @@ class Game {
       this.scene.remove(this.world.group);
       this.world = null;
     }
+    this.nav = null;
     if (this.terrain) {
       this.scene.remove(this.terrain.mesh);
       if (this.terrain.water) this.scene.remove(this.terrain.water);
@@ -251,6 +255,9 @@ class Game {
     } else if (this.state === 'playing') {
       this.hud.update(0);
     }
+    // Clear per-frame input state. Without this, mouse deltas accumulate and the
+    // view keeps turning after the mouse stops, and held "pressed" flags stick.
+    this.input.endFrame();
     this.engine.render(dt);
   }
 
@@ -264,7 +271,6 @@ class Game {
       this.audio.hitmarker(!!opts.head);
       if (bot.alive) this.player.score += 10;
     }
-    if (wasAlive && !bot.alive && opts.owner === this.player) this.player.kills += 0;
   }
 
   damageVehicle(v, amount, team, owner) {
@@ -321,6 +327,9 @@ class Game {
     }
     v.board(p, 'driver');
     p.inVehicle = v;
+    p.yaw = v.yaw;
+    p.pitch = -0.06;
+    p.swimming = false;
     v.team = 'eagle';
     p.pos.copy(v.pos);
     this.hud.toast(displaced ? `Took the ${v.type.toUpperCase()}` : `Entered ${v.type.toUpperCase()}`);
@@ -334,9 +343,16 @@ class Game {
     if (!v) return;
     const side = new THREE.Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw)).multiplyScalar(3.2);
     const out = v.pos.clone().add(side);
-    out.y = this.terrain.height(out.x, out.z);
+    const ground = this.terrain.height(out.x, out.z);
     p.pos.copy(out);
-    p.pos.y = Math.max(p.pos.y, this.terrain.height(out.x, out.z));
+    // Stepping off a boat drops you into the water, so start swimming properly.
+    if (this.terrain.waterY > -30 && ground < this.terrain.waterY - 1.0) {
+      p.pos.y = this.terrain.waterY - 0.55;
+      p.swimming = true;
+    } else {
+      p.pos.y = ground;
+      p.swimming = false;
+    }
     v.leave(p);
     p.inVehicle = null;
     this.hud.toast('Exited vehicle');
