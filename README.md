@@ -1,2 +1,94 @@
-# Raven-
-the battle awaits
+# Ravenfield — Web Edition
+
+A large-scale, single-player battlefield shooter that runs entirely in the browser. Two armies, seven capture points per map, forty-plus AI soldiers, drivable armour and close air support, built on three.js with no build step and no plugins.
+
+**[Play it in your browser](https://jactownair2611-coder.github.io/Raven-/)** once GitHub Pages is enabled for this repo.
+
+![Deploy screen](docs/screenshot-menu.jpg)
+![Battlefield](docs/screenshot-game.jpg)
+
+## What this is
+
+This is an original, from-scratch fan project inspired by Ravenfield: the same broad fantasy of a chaotic sandbox battle where you spawn into a big fight, grab a rifle, take flags and hop into a tank. Every line of code and every asset here is generated procedurally in the repo — there are no ripped models, textures, sounds or scripts from the Unity game. It is not a port and it is not a byte-for-byte reproduction; it is a web-native shooter built to feel like the same genre.
+
+## Features
+
+- **Seven capture points per map** with contested capture, ticket bleed and announcer callouts
+- **Four hand-tuned maps** — Woodland Valley, Dust Basin, Frostline and Island Assault — each with its own terrain generator, palette, flora and lighting
+- **Five classes** (Assault, Support, Recon, Engineer, Breacher) and 20+ weapons with distinct ballistics, recoil, spread, penetration and reload timings
+- **Ballistic simulation** — projectile travel time, gravity drop, tracer rounds, headshot multipliers and material-aware impact effects
+- **Drivable vehicles** — main battle tanks with turret and cannon, armed jeeps and a flyable helicopter, each with armour, respawn timers and explosion damage
+- **Squad AI** — bots use line-of-sight perception, reaction times, target leading, bullet-drop compensation, suppression, burst control, strafing, crouching, squad orders and objective selection
+- **Full HUD** — compass, rotating minimap, ticket bar, killfeed, capture bar, damage direction indicators, hitmarkers, stance and stamina
+- **Tactical map** (M) where you click to issue squad attack and defend orders
+- **Procedural audio** — every gunshot, explosion, footstep and UI sound is synthesised at runtime with WebAudio; no audio files
+- **Three game modes** — Conquest, Skirmish and Survival
+- **Zero dependencies at runtime** — three.js is vendored, everything else is hand-written ES modules
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| WASD | Move |
+| Shift | Sprint |
+| Space | Jump |
+| C / Z | Crouch / prone |
+| Q / E | Lean left / right |
+| Left mouse | Fire |
+| Right mouse | Aim down sights |
+| R | Reload |
+| 1 / 2 / 3 | Primary / sidearm / gear |
+| Mouse wheel | Cycle slots |
+| G | Throw selected gear |
+| V | Melee |
+| F | Enter or exit vehicle |
+| M | Tactical map |
+| Tab | Scoreboard |
+| Esc | Pause |
+
+## Running locally
+
+The game is a static site, but ES modules and import maps need a real HTTP origin, so open it through a server rather than double-clicking the file.
+
+```bash
+# any static server works
+python3 -m http.server 8080
+# then open http://localhost:8080
+```
+
+or with Node:
+
+```bash
+npx serve .
+```
+
+## Project layout
+
+```
+index.html            entry point, import map for three.js
+styles.css            HUD and menu styling
+src/
+  main.js             game orchestrator, loop, damage routing
+  core/               math helpers, renderer/engine, input, procedural audio
+  world/              map definitions, terrain generator, scenery and flags
+  game/               weapons, soldiers, bots, player, vehicles, effects, match rules
+  ui/                 HUD and menus
+vendor/three.module.js  pinned three.js build
+legacy/               the original single-file prototype kept for reference
+```
+
+More detail lives in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md). The short version: animation fidelity, destruction, more vehicles, mod support.
+
+## Contributing
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+## Legal
+
+Ravenfield is a game by Johan Hassel, built in Unity. This project is an unofficial tribute: it shares no code, art, audio or level data with it, and it is not affiliated with or endorsed by the original author. All content here is original or generated procedurally in this repository.
+
+Licensed under the MIT License, see [LICENSE](LICENSE).

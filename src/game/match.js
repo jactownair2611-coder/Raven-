@@ -1,0 +1,244 @@
+import * as THREE from 'three';
+import { clamp, rand, pick } from '../core/math.js';
+import { Bot } from './bots.js';
+
+export class Match {
+  constructor(game, config) {
+    this.game = game;
+    this.config = config;
+    this.mode = config.mode;
+    this.tickets = { eagle: config.tickets, raven: config.tickets };
+    this.maxTickets = config.tickets;
+    this.ended = false;
+    this.time = 0;
+    this.squads = [];
+    this.order = { type: 'auto' };
+    this.wave = 0;
+    this.waveTimer = 4;
+    this.killFeed = [];
+    this.stats = { eagle: 0, raven: 0 };
+    this.firstBlood = false;
+  }
+
+  start() {
+    const g = this.game;
+    const flags = g.world.flags;
+
+    // Initial ownership.
+    flags.forEach((f) => {
+      if (f.index === 0) { f.team = 'eagle'; f.progress = 100; }
+      else if (f.index === flags.length - 1) { f.team = 'raven'; f.progress = -100; }
+      else { f.team = 'neutral'; f.progress = 0; }
+      g.world.setFlagTeam(f, f.team);
+    });
+
+    const perTeam = this.config.botsPerTeam;
+    for (let i = 0; i < perTeam; i++) {
+      for (const team of ['eagle', 'raven']) {
+        const bot = new Bot(g, team, g.bots.length + 1);
+        g.bots.push(bot);
+        const sp = this.spawnPointFor(team);
+        bot.spawnAt(sp);
+      }
+    }
+
+    if (this.mode === 'survival') {
+      this.tickets.raven = 9999;
+      for (const b of g.bots) {
+        if (b.team === 'raven') { b.spawnAt(new THREE.Vector3(0, 0, 9999)); b.alive = false; }
+      }
+      this.spawnWave();
+    }
+  }
+
+  spawnPointFor(team) {
+    const g = this.game;
+    const flags = g.world.flags;
+    const owned = flags.filter((f) => f.team === team);
+    const f = owned.length ? pick(owned) : flags[team === 'eagle' ? 0 : flags.length - 1];
+    for (let tries = 0; tries < 12; tries++) {
+      const a = rand(Math.PI * 2), r = rand(16, 5);
+      const x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r;
+      if (g.terrain.height(x, z) > g.terrain.waterY + 0.3) return new THREE.Vector3(x, g.terrain.height(x, z), z);
+    }
+    return new THREE.Vector3(f.x, g.terrain.height(f.x, f.z), f.z);
+  }
+
+  respawnBot(bot) {
+    if (this.ended) return;
+    if (this.tickets[bot.team] <= 0) return;
+    if (this.mode === 'survival' && bot.team === 'raven') return;
+    bot.spawnAt(this.spawnPointFor(bot.team));
+  }
+
+  onBotKilled(bot, opts) {
+    const killer = opts.owner;
+    if (killer === this.game.player) {
+      this.game.player.kills++;
+      this.game.player.score += opts.head ? 150 : 100;
+      this.game.hud?.hitmarker(!!opts.head, true);
+      this.game.audio.hitmarker(!!opts.head);
+    }
+    if (killer && killer.kills !== undefined && killer !== this.game.player) {
+      killer.kills++;
+      killer.score = (killer.score || 0) + 100;
+    }
+
+    this.tickets[bot.team] = Math.max(0, this.tickets[bot.team] - 1);
+    const label = opts.head ? 'headshot' : bot.weaponId === 'melee' ? 'melee' : 'killed';
+    this.game.hud?.killfeed(killer === this.game.player ? 'You' : killer?.name || 'AI', killer?.team, bot.name, bot.team, opts.head);
+    if (!this.firstBlood) {
+      this.firstBlood = true;
+      this.game.hud?.toast('FIRST BLOOD');
+    }
+  }
+
+  onPlayerDeath(attacker) {
+    this.tickets.eagle = Math.max(0, this.tickets.eagle - 1);
+    this.game.hud?.killfeed(attacker?.name || 'AI', attacker?.team || 'raven', 'You', 'eagle', false);
+    this.game.hud?.toast(`Killed by ${attacker?.name || 'unknown'}`);
+  }
+
+  objectiveFor(bot) {
+    const g = this.game;
+    if (this.mode === 'survival') {
+      return g.player.dead ? null : { x: g.player.pos.x, z: g.player.pos.z, radius: 2 };
+    }
+
+    // Squad-level orders from the player.
+    const isPlayerSquad = this.order.type === 'attack' || this.order.type === 'defend';
+    if (isPlayerSquad && bot.team === 'eagle' && bot.squad === 0) {
+      const f = this.order.flag;
+      if (f) return { x: f.x, z: f.z, radius: 8, flag: f };
+    }
+    if (this.order.type === 'follow' && bot.team === 'eagle' && bot.squad === 0) {
+      return { x: g.player.pos.x, z: g.player.pos.z, radius: 4 };
+    }
+
+    const flags = g.world.flags;
+    const enemyFlags = flags.filter((f) => f.team !== bot.team && f.team !== 'neutral');
+    const neutral = flags.filter((f) => f.team === 'neutral');
+    const owned = flags.filter((f) => f.team === bot.team);
+
+    if (bot.index % 4 === 0 && owned.length) {
+      const f = pick(owned);
+      return { x: f.x + rand(9, -9), z: f.z + rand(9, -9), radius: 7, flag: f };
+    }
+    if (neutral.length && Math.random() < 0.55) {
+      const f = pick(neutral);
+      return { x: f.x + rand(7, -7), z: f.z + rand(7, -7), radius: 7, flag: f };
+    }
+    if (enemyFlags.length) {
+      const f = enemyFlags.reduce((a, b) => (a.p.distanceTo(bot.pos) < b.p.distanceTo(bot.pos) ? a : b));
+      return { x: f.x + rand(10, -10), z: f.z + rand(10, -10), radius: 8, flag: f };
+    }
+    const f = pick(flags);
+    return { x: f.x, z: f.z, radius: 8, flag: f };
+  }
+
+  spawnWave() {
+    const g = this.game;
+    this.wave++;
+    const count = Math.min(10 + this.wave * 2, 34);
+    let spawned = 0;
+    const ravenBots = g.bots.filter((b) => b.team === 'raven');
+    for (const bot of ravenBots) {
+      if (spawned >= count) break;
+      const a = rand(Math.PI * 2);
+      const r = rand(150, 90);
+      const x = g.player.pos.x + Math.cos(a) * r;
+      const z = g.player.pos.z + Math.sin(a) * r;
+      if (g.terrain.height(x, z) < g.terrain.waterY) continue;
+      bot.spawnAt(new THREE.Vector3(x, g.terrain.height(x, z), z));
+      spawned++;
+    }
+    g.hud?.toast(`WAVE ${this.wave} — ${spawned} hostiles inbound`);
+    g.audio.capture(false);
+  }
+
+  setOrder(type, flag = null) {
+    this.order = { type, flag };
+  }
+
+  update(dt) {
+    if (this.ended) return;
+    const g = this.game;
+    this.time += dt;
+
+    if (this.mode === 'survival') {
+      const alive = g.bots.filter((b) => b.team === 'raven' && b.alive).length;
+      this.waveTimer -= dt;
+      if (alive === 0 && this.waveTimer <= 0) {
+        this.waveTimer = 7;
+        this.spawnWave();
+      }
+      g.hud?.setObjective(`Wave ${this.wave} · Hostiles ${alive}`);
+      if (g.player.dead && g.player.respawnAt <= 0) this.finish('DEFEAT');
+      this.updateRespawns(dt);
+      return;
+    }
+
+    // Capture progress.
+    for (const f of g.world.flags) {
+      let e = 0, r = 0;
+      for (const b of g.bots) {
+        if (!b.alive) continue;
+        if (Math.hypot(b.pos.x - f.x, b.pos.z - f.z) < f.radius) {
+          if (b.team === 'eagle') e++; else r++;
+        }
+      }
+      if (!g.player.dead && !g.player.inVehicle && Math.hypot(g.player.pos.x - f.x, g.player.pos.z - f.z) < f.radius) e++;
+      if (g.player.inVehicle && Math.hypot(g.player.inVehicle.pos.x - f.x, g.player.inVehicle.pos.z - f.z) < f.radius) e++;
+
+      const prevTeam = f.team;
+      if (e > r) {
+        f.progress = Math.min(100, f.progress + (e - r) * 7 * dt);
+        if (f.progress >= 100) { f.team = 'eagle'; f.progress = 100; }
+      } else if (r > e) {
+        f.progress = Math.max(-100, f.progress - (r - e) * 7 * dt);
+        if (f.progress <= -100) { f.team = 'raven'; f.progress = -100; }
+      }
+
+      if (f.team !== prevTeam) {
+        g.world.setFlagTeam(f, f.team);
+        const msg = `${f.team === 'eagle' ? 'Eagle' : 'Raven'} captured ${f.name}`;
+        g.hud?.toast(msg, f.team);
+        g.hud?.killfeed(null, null, msg, f.team, false);
+        g.audio.capture(f.team === 'eagle');
+        if (f.team === 'eagle') g.player.score += 250;
+      }
+    }
+
+    // Ticket bleed from flag control.
+    const ef = g.world.flags.filter((f) => f.team === 'eagle').length;
+    const rf = g.world.flags.filter((f) => f.team === 'raven').length;
+    if (ef > rf) this.tickets.raven = Math.max(0, this.tickets.raven - (ef - rf) * 0.55 * dt);
+    if (rf > ef) this.tickets.eagle = Math.max(0, this.tickets.eagle - (rf - ef) * 0.55 * dt);
+
+    // Auto respawn the player.
+    this.updateRespawns(dt);
+
+    if (this.tickets.eagle <= 0) this.finish('DEFEAT');
+    else if (this.tickets.raven <= 0) this.finish('VICTORY');
+
+    g.hud?.setObjective(`${ef} / ${g.world.flags.length} objectives held`);
+  }
+
+  updateRespawns(dt) {
+    const g = this.game;
+    if (g.player.dead && g.player.respawnAt <= 0) {
+      const sp = this.spawnPointFor('eagle');
+      g.player.spawn(sp);
+      g.player.equip(0, true);
+      g.hud?.toast('Redeployed');
+    }
+  }
+
+  finish(result) {
+    if (this.ended) return;
+    this.ended = true;
+    this.result = result;
+    this.game.input.unlock();
+    this.game.onMatchEnd?.(result, this);
+  }
+}
