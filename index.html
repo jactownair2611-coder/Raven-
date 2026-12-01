@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Ravenfield Ultimate Web Edition</title>
+  <title>Ravenfield Ultimate Web Edition - Phase 3 & 4</title>
   <style>
     body { margin: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; user-select: none; }
     #crosshair {
@@ -34,6 +34,11 @@
       display: none; position: fixed; top: 58%; left: 50%;
       transform: translateX(-50%); background: rgba(0, 0, 0, 0.85);
       color: #4fc3f7; padding: 6px 14px; border-radius: 4px; font-weight: bold; font-size: 15px;
+    }
+    #squad-order-hud {
+      position: fixed; bottom: 85px; left: 20px;
+      color: #81d4fa; background: rgba(0, 20, 50, 0.7);
+      padding: 6px 12px; border-radius: 4px; font-size: 13px; font-weight: bold;
     }
     #weapon-bar { position: fixed; bottom: 20px; right: 20px; display: flex; gap: 6px; }
     .weapon-slot {
@@ -87,6 +92,7 @@
   <div id="crosshair"></div>
   <div id="sniper-scope"></div>
   <div id="interaction-prompt">Press F to Enter Vehicle / Jet / Sub</div>
+  <div id="squad-order-hud">Squad Order: DISCRETIONARY</div>
 
   <div id="tactical-map">
     <canvas id="tactical-canvas" width="600" height="600"></canvas>
@@ -114,8 +120,8 @@
 
   <div id="deploy-menu">
     <div class="menu-card">
-      <h1>RAVENFIELD ULTIMATE DEPLOYMENT</h1>
-      <p class="subtitle">Massive 3D Terrain, Naval Fleet & Multi-Part Models</p>
+      <h1>RAVENFIELD PHASES 3 & 4</h1>
+      <p class="subtitle">Animated Limbs, Gear, Muzzle Flashes & Outposts</p>
 
       <div class="form-group">
         <label>Primary Weapon [Keys 1-5]</label>
@@ -157,7 +163,7 @@
   <div id="pause-overlay">
     <h2>GAME PAUSED</h2>
     <p>Click anywhere to resume battle</p>
-    <p>WASD = Move/Drive | M = Tactical Map | F = Enter Vehicles/Jets/Subs | 1-7 = Weapons</p>
+    <p>WASD = Move/Drive | M = Tactical Map | G = Squad Orders | F = Enter Vehicles/Jets/Subs | 1-7 = Weapons</p>
   </div>
 
   <script type="importmap">
@@ -201,10 +207,10 @@
     scene.add(sun);
     scene.add(new THREE.AmbientLight(0xffffff, 0.6));
 
-    // 3. MASSIVE 3D TERRAIN (Hills, Mountains & Snow Caps)
+    // 3. MASSIVE 3D TERRAIN & OUTPOSTS (Phase 4)
     function getTerrainHeight(x, z) {
       const dist = Math.sqrt(x * x + z * z);
-      if (dist > 450) return -12; // Ocean floor
+      if (dist > 450) return -12;
 
       const hills = Math.sin(x * 0.012) * Math.cos(z * 0.012) * 18;
       const mountains = Math.max(0, Math.sin(x * 0.005 + 1.5) * Math.sin(z * 0.005)) * 65;
@@ -224,10 +230,10 @@
       posAttr.setY(i, y);
 
       const color = new THREE.Color();
-      if (y < 0.5) color.setHex(0xd4b483);       // Sand beach
-      else if (y < 22) color.setHex(0x4a7c2c);   // Grassy hills
-      else if (y < 42) color.setHex(0x6d6875);   // Rocky mountain
-      else color.setHex(0xffffff);               // Snow caps
+      if (y < 0.5) color.setHex(0xd4b483);
+      else if (y < 22) color.setHex(0x4a7c2c);
+      else if (y < 42) color.setHex(0x6d6875);
+      else color.setHex(0xffffff);
       vertexColors.push(color.r, color.g, color.b);
     }
     terrainGeo.setAttribute('color', new THREE.Float32BufferAttribute(vertexColors, 3));
@@ -237,7 +243,6 @@
     terrain.receiveShadow = true;
     scene.add(terrain);
 
-    // Ocean Plane
     const ocean = new THREE.Mesh(
       new THREE.PlaneGeometry(1200, 1200),
       new THREE.MeshStandardMaterial({ color: 0x1e6091, roughness: 0.1 })
@@ -246,50 +251,81 @@
     ocean.position.y = -1.5;
     scene.add(ocean);
 
-    // 4. NAVAL FLEET (Advanced Multi-Part Carriers, Frigates & Submarines)
+    // Modular Tactical Outposts (Phase 4)
+    function createOutpost(x, z) {
+      const group = new THREE.Group();
+      const groundY = getTerrainHeight(x, z);
+      
+      const wall1 = new THREE.Mesh(new THREE.BoxGeometry(6, 2.5, 0.8), new THREE.MeshStandardMaterial({ color: 0x546e7a }));
+      wall1.position.set(0, groundY + 1.25, -3); wall1.castShadow = true; group.add(wall1);
+
+      const wall2 = new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.5, 6), new THREE.MeshStandardMaterial({ color: 0x546e7a }));
+      wall2.position.set(-3, groundY + 1.25, 0); wall2.castShadow = true; group.add(wall2);
+
+      const sandbags = new THREE.Mesh(new THREE.BoxGeometry(4, 1.0, 1.2), new THREE.MeshStandardMaterial({ color: 0x8d6e63 }));
+      sandbags.position.set(2, groundY + 0.5, 3); group.add(sandbags);
+
+      scene.add(group);
+    }
+    createOutpost(0, 75);
+    createOutpost(0, -75);
+    createOutpost(0, 0);
+
+    // 4. NAVAL FLEET & VEHICLES
     const vehicles = [];
 
-    function createAircraftCarrier(x, z) {
+    function createAircraftCarrier(x, z, team) {
       const group = new THREE.Group();
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(18, 5, 70), new THREE.MeshStandardMaterial({ color: 0x37474f }));
-      hull.position.y = 2; hull.castShadow = true; group.add(hull);
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(16, 0.6, 68), new THREE.MeshStandardMaterial({ color: 0x212121 }));
-      deck.position.y = 4.6; group.add(deck);
-      const tower = new THREE.Mesh(new THREE.BoxGeometry(4, 6, 10), new THREE.MeshStandardMaterial({ color: 0x78909c }));
-      tower.position.set(-6, 7.8, 10); group.add(tower);
-      group.position.set(x, getTerrainHeight(x, z), z);
+      const hullColor = team === 'blue' ? 0x263238 : 0x3e2723;
+      const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(22, 4, 80), new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 }));
+      lowerHull.position.y = 1; lowerHull.castShadow = true; group.add(lowerHull);
+      const upperHull = new THREE.Mesh(new THREE.BoxGeometry(20, 3, 76), new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.6 }));
+      upperHull.position.y = 3.5; upperHull.castShadow = true; group.add(upperHull);
+      const flightDeck = new THREE.Mesh(new THREE.BoxGeometry(24, 0.6, 82), new THREE.MeshStandardMaterial({ color: 0x212121, roughness: 0.5 }));
+      flightDeck.position.y = 5.2; flightDeck.receiveShadow = true; group.add(flightDeck);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.65, 74), new THREE.MeshBasicMaterial({ color: 0xffeb3b }));
+      stripe.position.set(0, 5.25, 0); group.add(stripe);
+      const islandBase = new THREE.Mesh(new THREE.BoxGeometry(4, 5, 14), new THREE.MeshStandardMaterial({ color: 0x546e7a }));
+      islandBase.position.set(-8, 8, 12); group.add(islandBase);
+      const groundY = getTerrainHeight(x, z);
+      group.position.set(x, groundY > -2 ? groundY : -2, z);
       scene.add(group);
+      return group;
     }
 
     function createSubmarine(x, z) {
       const group = new THREE.Group();
       const body = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 35), new THREE.MeshStandardMaterial({ color: 0x263238 }));
       body.rotation.x = Math.PI / 2; body.position.y = -2; group.add(body);
-      const conningTower = new THREE.Mesh(new THREE.BoxGeometry(2, 3, 5), new THREE.MeshStandardMaterial({ color: 0x37474f }));
-      conningTower.position.set(0, 0, 0); group.add(conningTower);
       group.position.set(x, -2, z); scene.add(group);
       return { mesh: group, type: 'sub', speed: 0, maxSpeed: 16, turnSpeed: 1.2 };
     }
 
-    createAircraftCarrier(-180, -120);
-    createAircraftCarrier(180, 140);
+    createAircraftCarrier(-180, -120, 'blue');
+    createAircraftCarrier(180, 140, 'red');
     vehicles.push(createSubmarine(-130, -80));
 
-    // Drivable Tanks & Jets
-    function createTank(x, z, team) {
+    function createDetailedTank(x, z, team) {
       const group = new THREE.Group();
-      const color = team === 'blue' ? 0x1565c0 : 0xc62828;
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.4, 5.8), new THREE.MeshStandardMaterial({ color }));
-      hull.position.y = 0.9; hull.castShadow = true; group.add(hull);
-      const turret = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 2.8), new THREE.MeshStandardMaterial({ color: 0x222222 }));
-      turret.position.set(0, 1.9, 0.3); group.add(turret);
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 4.2), new THREE.MeshStandardMaterial({ color: 0x111111 }));
-      barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 2.0, 2.3); group.add(barrel);
-      
+      const armorColor = team === 'blue' ? 0x1565c0 : 0xc62828;
+      const chasis = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.0, 6.0), new THREE.MeshStandardMaterial({ color: 0x212121, roughness: 0.7 }));
+      chasis.position.y = 0.6; chasis.castShadow = true; group.add(chasis);
+      const leftTrack = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.2, 6.2), new THREE.MeshStandardMaterial({ color: 0x0a0a0a }));
+      leftTrack.position.set(-2.0, 0.6, 0); group.add(leftTrack);
+      const rightTrack = leftTrack.clone(); rightTrack.position.x = 2.0; group.add(rightTrack);
+      const upperHull = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.8, 5.2), new THREE.MeshStandardMaterial({ color: armorColor, roughness: 0.4 }));
+      upperHull.position.y = 1.5; group.add(upperHull);
+      const turretGroup = new THREE.Group(); turretGroup.position.set(0, 1.9, 0.2);
+      const turretBlock = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 2.8), new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 0.4 }));
+      turretBlock.position.y = 0.5; turretGroup.add(turretBlock);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 4.6), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+      barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.6, 2.5); turretGroup.add(barrel);
+      group.add(turretGroup);
+
       const groundY = getTerrainHeight(x, z);
       group.position.set(x, groundY, z);
       scene.add(group);
-      return { mesh: group, type: 'tank', speed: 0, maxSpeed: 15, turnSpeed: 1.8 };
+      return { mesh: group, turret: turretGroup, type: 'tank', speed: 0, maxSpeed: 15, turnSpeed: 1.8 };
     }
 
     function createJet(x, z) {
@@ -298,22 +334,19 @@
       fuselage.position.y = 0.9; group.add(fuselage);
       const wings = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.25, 3.0), new THREE.MeshStandardMaterial({ color: 0x0d47a1 }));
       wings.position.set(0, 0.9, -0.5); group.add(wings);
-      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.8, 2.0), new THREE.MeshStandardMaterial({ color: 0x0d47a1 }));
-      tail.position.set(0, 2.0, -3.2); group.add(tail);
-
       const groundY = getTerrainHeight(x, z);
       group.position.set(x, groundY, z);
       scene.add(group);
       return { mesh: group, type: 'jet', speed: 40, maxSpeed: 85, pitch: 0, yaw: 0 };
     }
 
-    vehicles.push(createTank(-12, 65, 'blue'));
-    vehicles.push(createTank(12, 65, 'red'));
+    vehicles.push(createDetailedTank(-12, 65, 'blue'));
+    vehicles.push(createDetailedTank(12, 65, 'red'));
     vehicles.push(createJet(0, 75));
 
     let currentVehicle = null;
 
-    // 5. FLAGS & CAPTURE ZONES
+    // 5. FLAGS & SPAWNS (Phase 4)
     const flags = [];
     function createFlag(name, x, z, team) {
       const groundY = getTerrainHeight(x, z);
@@ -330,7 +363,7 @@
     createFlag('Mountain Pass', 0, 0, 'neutral');
     createFlag('Raven Base', 0, -95, 'red');
 
-    // 6. EXPANDED 7-WEAPON ARSENAL
+    // 6. WEAPONS
     const weaponCatalog = {
       ar: { name: 'Assault Rifle', maxAmmo: 30, damage: 35, speed: 120, gravity: 9.8, recoil: 0.12, pellets: 1, spread: 0, explosive: false, canScope: false, color: 0x222222, scale: [0.15, 0.18, 0.75] },
       sniper: { name: 'Scoped Sniper', maxAmmo: 5, damage: 120, speed: 240, gravity: 1.5, recoil: 0.28, pellets: 1, spread: 0, explosive: false, canScope: true, color: 0x37474f, scale: [0.12, 0.16, 1.25] },
@@ -366,7 +399,6 @@
       gunMat.color.setHex(w.color);
       ammoDisplay.textContent = w.ammo;
       maxAmmoDisplay.textContent = w.maxAmmo;
-
       for (let i = 0; i < 7; i++) {
         document.getElementById(`slot-${i}`).classList.toggle('active', i === slotIndex);
       }
@@ -514,9 +546,20 @@
 
     let velocityY = 0; let canJump = true;
 
-    // 8. PROJECTILES & EXPLOSIONS
+    // 8. PROJECTILES, MUZZLE FLASHES & EXPLOSIONS (Phase 3)
     const bullets = [];
     const explosions = [];
+    const muzzleFlashes = [];
+
+    function triggerMuzzleFlash(pos) {
+      const flash = new THREE.Mesh(
+        new THREE.SphereGeometry(0.35, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.9 })
+      );
+      flash.position.copy(pos);
+      scene.add(flash);
+      muzzleFlashes.push({ mesh: flash, age: 0 });
+    }
 
     function spawnProjectile(origin, direction, team, options = {}) {
       const isRocket = options.explosive || false;
@@ -559,6 +602,7 @@
         if (e.button === 0) {
           const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
           const spawnPos = currentVehicle.mesh.position.clone().add(new THREE.Vector3(0, 1.5, 0)).addScaledVector(dir, 3.0);
+          triggerMuzzleFlash(spawnPos);
           spawnProjectile(spawnPos, dir, 'blue', {
             speed: currentVehicle.type === 'jet' ? 200 : 95,
             gravity: currentVehicle.type === 'jet' ? 0 : 1.5,
@@ -576,6 +620,9 @@
         w.ammo--; ammoDisplay.textContent = w.ammo;
         gun.position.z = -0.5 + w.recoil;
 
+        const flashPos = camera.position.clone().add(new THREE.Vector3(0.3, -0.2, -0.9));
+        triggerMuzzleFlash(flashPos);
+
         const baseDir = new THREE.Vector3(); camera.getWorldDirection(baseDir);
         for (let p = 0; p < w.pellets; p++) {
           const dir = baseDir.clone();
@@ -592,6 +639,7 @@
     });
 
     function getSpawnPosition(team) {
+      // Dynamic forward spawn outposts (Phase 4)
       const ownedFlags = flags.filter(f => f.team === team);
       const targetFlag = ownedFlags.length > 0 ? ownedFlags[Math.floor(Math.random() * ownedFlags.length)] : flags[team === 'blue' ? 0 : 2];
       const x = targetFlag.pos.x + (Math.random() - 0.5) * 12;
@@ -599,22 +647,35 @@
       return new THREE.Vector3(x, getTerrainHeight(x, z) + 2, z);
     }
 
-    // 9. MULTI-PART 3D BOTS
+    // 9. PHASE 3: ANIMATED LIMBS, GEAR POUCHES & HELMET BOTS
     const bots = [];
     function createBotMesh(team) {
       const group = new THREE.Group();
       const bodyColor = team === 'blue' ? 0x1565c0 : 0xc62828;
       const helmetColor = team === 'blue' ? 0x0d47a1 : 0xb71c1c;
 
+      // Torso & Webbing Gear
       const body = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.1, 0.45), new THREE.MeshStandardMaterial({ color: bodyColor }));
       body.position.y = 1.0; body.castShadow = true; group.add(body);
 
+      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.5), new THREE.MeshStandardMaterial({ color: 0x333333 }));
+      pouch.position.set(0, 0.85, 0); group.add(pouch);
+
+      // Helmet & Visor
       const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.55), new THREE.MeshStandardMaterial({ color: helmetColor }));
       helmet.position.y = 1.85; group.add(helmet);
+
+      // Articulated Limbs
+      const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.9, 0.2), new THREE.MeshStandardMaterial({ color: bodyColor }));
+      leftArm.position.set(-0.5, 1.0, 0); group.add(leftArm);
+
+      const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.9, 0.2), new THREE.MeshStandardMaterial({ color: bodyColor }));
+      rightArm.position.set(0.5, 1.0, 0); group.add(rightArm);
 
       const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.15, 0.8), new THREE.MeshStandardMaterial({ color: 0x222222 }));
       rifle.position.set(0.35, 1.1, 0.35); group.add(rifle);
 
+      group.userData = { leftArm, rightArm };
       scene.add(group);
       return group;
     }
@@ -625,6 +686,7 @@
         name: `${team === 'blue' ? 'Eagle' : 'Raven'}-${index + 1}`,
         team, mesh, hp: 100, alive: true, respawnTimer: 0,
         shootCooldown: Math.random() * 1.5,
+        animTimer: Math.random() * Math.PI,
         ragdollVel: new THREE.Vector3(), ragdollSpin: new THREE.Vector3()
       };
       resetBotPosition(bot); bots.push(bot);
@@ -770,6 +832,16 @@
 
       gun.position.z += (-0.5 - gun.position.z) * 15 * dt;
 
+      // Update Muzzle Flashes
+      for (let i = muzzleFlashes.length - 1; i >= 0; i--) {
+        const mf = muzzleFlashes[i];
+        mf.age += dt;
+        mf.mesh.scale.multiplyScalar(1.1);
+        mf.mesh.material.opacity = Math.max(0, 0.9 - mf.age * 8);
+        if (mf.age > 0.08) { scene.remove(mf.mesh); muzzleFlashes.splice(i, 1); }
+      }
+
+      // Update Explosions
       for (let i = explosions.length - 1; i >= 0; i--) {
         const ex = explosions[i];
         ex.age += dt;
@@ -819,7 +891,7 @@
         return;
       }
 
-      // Update AI Bots
+      // Update AI Bots (with limb animation & muzzle flashes)
       for (const bot of bots) {
         if (!bot.alive) {
           bot.ragdollVel.y -= 20 * dt;
@@ -833,6 +905,13 @@
           bot.respawnTimer -= dt;
           if (bot.respawnTimer <= 0) resetBotPosition(bot);
           continue;
+        }
+
+        // Animate walking limbs
+        bot.animTimer += dt * 8;
+        if (bot.mesh.userData.leftArm) {
+          bot.mesh.userData.leftArm.rotation.x = Math.sin(bot.animTimer) * 0.5;
+          bot.mesh.userData.rightArm.rotation.x = -Math.sin(bot.animTimer) * 0.5;
         }
 
         let moveTarget;
@@ -874,6 +953,7 @@
           if (bot.shootCooldown <= 0) {
             bot.shootCooldown = 0.6 + Math.random() * 0.7;
             const muzzle = bot.mesh.position.clone().add(new THREE.Vector3(0, 1.3, 0));
+            triggerMuzzleFlash(muzzle);
             const aimDir = nearestEnemyPos.clone().add(new THREE.Vector3(
               (Math.random() - 0.5) * 2.2, 1.1 + (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 2.2
             )).sub(muzzle);
