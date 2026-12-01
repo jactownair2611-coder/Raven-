@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Ravenfield Web Clone - Prototype</title>
+  <title>Ravenfield Web Clone - Naval & Air Warfare</title>
   <style>
-    body { margin: 0; overflow: hidden; font-family: sans-serif; user-select: none; }
+    body { margin: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; user-select: none; }
     #crosshair {
       position: fixed; top: 50%; left: 50%;
       width: 12px; height: 12px;
@@ -12,31 +12,158 @@
       transform: translate(-50%, -50%);
       pointer-events: none;
     }
+    #sniper-scope {
+      display: none; position: fixed; inset: 0; pointer-events: none;
+      background: radial-gradient(circle, transparent 28%, rgba(0, 0, 0, 0.92) 30%);
+    }
+    #sniper-scope::before { content: ''; position: absolute; top: 50%; left: 0; right: 0; height: 1px; background: rgba(255,0,0,0.6); }
+    #sniper-scope::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: rgba(255,0,0,0.6); }
+    #scoreboard {
+      position: fixed; top: 15px; left: 50%;
+      transform: translateX(-50%);
+      display: flex; gap: 25px; align-items: center;
+      background: rgba(0, 0, 0, 0.75); padding: 10px 24px;
+      border-radius: 6px; font-weight: bold; font-size: 18px; color: white;
+    }
+    .eagle-score { color: #4fc3f7; }
+    .raven-score { color: #ef5350; }
     #hud {
       position: fixed; bottom: 20px; left: 20px;
-      color: white; background: rgba(0, 30, 80, 0.75);
-      padding: 12px 18px; border-radius: 6px;
-      font-weight: bold; font-size: 16px;
+      color: white; background: rgba(0, 30, 80, 0.85);
+      padding: 12px 18px; border-radius: 6px; font-weight: bold; font-size: 16px;
     }
-    #instructions {
+    #interaction-prompt {
+      display: none; position: fixed; top: 58%; left: 50%;
+      transform: translateX(-50%); background: rgba(0, 0, 0, 0.8);
+      color: #4fc3f7; padding: 6px 14px; border-radius: 4px; font-weight: bold; font-size: 15px;
+    }
+    #squad-order-hud {
+      position: fixed; bottom: 85px; left: 20px;
+      color: #81d4fa; background: rgba(0, 20, 50, 0.7);
+      padding: 6px 12px; border-radius: 4px; font-size: 13px; font-weight: bold;
+    }
+    #weapon-bar { position: fixed; bottom: 20px; right: 20px; display: flex; gap: 8px; }
+    .weapon-slot {
+      background: rgba(0, 0, 0, 0.65); color: #aaa; padding: 8px 14px;
+      border-radius: 5px; font-weight: bold; font-size: 14px; border: 2px solid transparent;
+    }
+    .weapon-slot.active { color: white; background: rgba(21, 101, 192, 0.85); border-color: #4fc3f7; }
+    #flag-hud {
+      position: fixed; top: 75px; left: 50%; transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.6); color: #fff; padding: 6px 14px; border-radius: 4px; font-size: 14px;
+    }
+    #killfeed {
+      position: fixed; top: 60px; right: 20px; color: white; font-size: 13px;
+      text-align: right; pointer-events: none; text-shadow: 1px 1px 2px black;
+    }
+
+    /* TACTICAL MAP (M Key) */
+    #tactical-map {
+      display: none; position: fixed; inset: 0; background: rgba(5, 15, 30, 0.88); z-index: 25;
+      justify-content: center; align-items: center; flex-direction: column;
+    }
+    #tactical-canvas { border: 3px solid #1e3a8a; border-radius: 8px; background: #2e5a27; box-shadow: 0 0 30px rgba(0,0,0,0.8); }
+    .map-instructions { color: #94a3b8; margin-top: 15px; font-size: 15px; font-weight: bold; }
+
+    /* DEPLOYMENT MENU */
+    #deploy-menu {
       position: fixed; inset: 0;
-      background: rgba(0, 0, 0, 0.75); color: white;
-      display: flex; flex-direction: column;
-      align-items: center; justify-content: center;
-      cursor: pointer; text-align: center;
+      background: linear-gradient(135deg, rgba(10, 25, 47, 0.94), rgba(20, 40, 70, 0.92));
+      color: white; display: flex; align-items: center; justify-content: center; z-index: 30;
+    }
+    .menu-card {
+      background: rgba(15, 23, 42, 0.9); border: 2px solid #1e3a8a; border-radius: 10px;
+      padding: 30px 40px; width: 480px; box-shadow: 0 15px 35px rgba(0,0,0,0.6);
+    }
+    .menu-card h1 { margin: 0 0 6px 0; color: #4fc3f7; font-size: 26px; text-align: center; }
+    .menu-card p.subtitle { margin: 0 0 22px 0; color: #94a3b8; font-size: 13px; text-align: center; }
+    .form-group { margin-bottom: 16px; }
+    .form-group label { display: flex; justify-content: space-between; font-weight: bold; font-size: 14px; margin-bottom: 6px; color: #e2e8f0; }
+    select, input[type="range"] {
+      width: 100%; padding: 8px 10px; border-radius: 5px; background: #1e293b; color: white; border: 1px solid #334155; font-size: 14px; cursor: pointer;
+    }
+    input[type="range"] { padding: 0; }
+    #deploy-btn {
+      width: 100%; margin-top: 12px; padding: 14px; background: #1565c0; color: white; border: none; border-radius: 6px; font-size: 18px; font-weight: bold; cursor: pointer;
+    }
+    #deploy-btn:hover { background: #1e88e5; }
+    #pause-overlay {
+      display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); color: white;
+      flex-direction: column; align-items: center; justify-content: center; cursor: pointer; z-index: 20; text-align: center;
     }
   </style>
 </head>
 <body>
   <div id="crosshair"></div>
-  <div id="hud">TEAM: EAGLE (BLUE) | AMMO: <span id="ammo">30</span> / 30 | R to Reload</div>
-  <div id="instructions">
-    <h1>RAVENFIELD WEB PROTOTYPE</h1>
-    <p>Click anywhere to play</p>
-    <p>WASD = Move | SPACE = Jump | SHIFT = Sprint | LEFT CLICK = Shoot | R = Reload</p>
+  <div id="sniper-scope"></div>
+  <div id="interaction-prompt">Press F to Enter Vehicle / Jet</div>
+  <div id="squad-order-hud">Squad Order: DISCRETIONARY</div>
+
+  <div id="tactical-map">
+    <canvas id="tactical-canvas" width="600" height="600"></canvas>
+    <div class="map-instructions">Press M again to close tactical map</div>
   </div>
 
-  <!-- Load Three.js from CDN (no downloads needed) -->
+  <div id="scoreboard">
+    <span class="eagle-score">EAGLE TICKETS: <span id="blueTickets">200</span></span>
+    <span>|</span>
+    <span class="raven-score">RAVEN TICKETS: <span id="redTickets">200</span></span>
+  </div>
+  <div id="flag-hud">Stand near flags to capture them!</div>
+  <div id="killfeed"></div>
+
+  <div id="hud">HP: <span id="hp">100</span> | AMMO: <span id="ammo">30</span> / <span id="maxAmmo">30</span> | R = Reload</div>
+  <div id="weapon-bar">
+    <div id="slot-0" class="weapon-slot active">[1] Assault Rifle</div>
+    <div id="slot-1" class="weapon-slot">[2] Pistol</div>
+  </div>
+
+  <div id="deploy-menu">
+    <div class="menu-card">
+      <h1>AIR & NAVAL DEPLOYMENT</h1>
+      <p class="subtitle">Select your weapons and take command of air and sea</p>
+
+      <div class="form-group">
+        <label>Primary Weapon [Key 1]</label>
+        <select id="primary-select">
+          <option value="ar">Assault Rifle (Balanced)</option>
+          <option value="sniper">Sniper Rifle (RMB Scope)</option>
+          <option value="shotgun">Tactical Shotgun</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label>Secondary / Gear [Key 2]</label>
+        <select id="secondary-select">
+          <option value="pistol">Service Pistol</option>
+          <option value="rpg" selected>Rocket Launcher</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label>Total Bots: <span id="bot-count-label" style="color:#4fc3f7;">20 (10 vs 10)</span></label>
+        <input type="range" id="bot-slider" min="10" max="60" step="2" value="20" />
+      </div>
+
+      <div class="form-group">
+        <label>Match Length (Tickets)</label>
+        <select id="ticket-select">
+          <option value="100">Short Skirmish (100 Tickets)</option>
+          <option value="200" selected>Standard Battle (200 Tickets)</option>
+          <option value="350">Epic Conquest (350 Tickets)</option>
+        </select>
+      </div>
+
+      <button id="deploy-btn">DEPLOY TO WAR</button>
+    </div>
+  </div>
+
+  <div id="pause-overlay">
+    <h2>GAME PAUSED</h2>
+    <p>Click anywhere to resume battle</p>
+    <p>WASD = Move/Fly | M = Tactical Map | G = Squad Orders | F = Enter Vehicles/Jets</p>
+  </div>
+
   <script type="importmap">
     {
       "imports": {
@@ -52,11 +179,11 @@
 
     // 1. SCENE & RENDERER
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x87ceeb); // Sky blue
-    scene.fog = new THREE.Fog(0x87ceeb, 40, 220);
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.Fog(0x87ceeb, 40, 250);
 
-    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 500);
-    camera.position.set(0, 2, 35); // Start at Eagle (Blue) base
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 600);
+    camera.position.set(0, 2, 38);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -68,19 +195,17 @@
     sun.position.set(50, 80, 40);
     sun.castShadow = true;
     scene.add(sun);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.55));
 
-    // 3. MAP: OCEAN, ISLAND, COVER, & CAPTURE FLAGS
-    // Ocean
+    // 3. MAP, OCEAN & NAVAL FLEET (Carriers & Frigates)
     const water = new THREE.Mesh(
-      new THREE.PlaneGeometry(500, 500),
+      new THREE.PlaneGeometry(600, 600),
       new THREE.MeshStandardMaterial({ color: 0x1e6091 })
     );
     water.rotation.x = -Math.PI / 2;
     water.position.y = -0.5;
     scene.add(water);
 
-    // Main Island Ground
     const ground = new THREE.Mesh(
       new THREE.BoxGeometry(110, 1, 110),
       new THREE.MeshStandardMaterial({ color: 0x558b2f })
@@ -89,7 +214,30 @@
     ground.receiveShadow = true;
     scene.add(ground);
 
-    // Helper to build crates/bunkers
+    // Aircraft Carrier & Frigates in the ocean
+    function createWarship(x, z, type) {
+      const group = new THREE.Group();
+      const hull = new THREE.Mesh(
+        new THREE.BoxGeometry(type === 'carrier' ? 12 : 6, 3, type === 'carrier' ? 36 : 18),
+        new THREE.MeshStandardMaterial({ color: 0x37474f })
+      );
+      hull.position.y = 1.0; hull.castShadow = true; group.add(hull);
+
+      if (type === 'carrier') {
+        const deck = new THREE.Mesh(
+          new THREE.BoxGeometry(10, 0.4, 34),
+          new THREE.MeshStandardMaterial({ color: 0x212121 })
+        );
+        deck.position.y = 2.6; group.add(deck);
+      }
+
+      group.position.set(x, 0, z);
+      scene.add(group);
+      return group;
+    }
+    createWarship(-70, -30, 'carrier'); // Eagle Aircraft Carrier
+    createWarship(75, 40, 'frigate');   // Patrol Frigate
+
     const obstacles = [];
     function addBox(x, y, z, w, h, d, color) {
       const mesh = new THREE.Mesh(
@@ -97,20 +245,21 @@
         new THREE.MeshStandardMaterial({ color })
       );
       mesh.position.set(x, y, z);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      mesh.castShadow = true; mesh.receiveShadow = true;
       scene.add(mesh);
-      obstacles.push(mesh);
+      obstacles.push({ mesh, x, z, radius: Math.max(w, d) * 0.65 });
     }
 
-    // Add cover walls & watchtower blocks across the island
-    addBox(0, 1.5, 0, 8, 3, 2, 0x7f8c8d);     // Center Bridge/Wall
-    addBox(-15, 1.5, 12, 4, 3, 4, 0x8d6e63);  // Bunker Crate
-    addBox(15, 1.5, -12, 4, 3, 4, 0x8d6e63);  // Bunker Crate
-    addBox(0, 4, -25, 10, 8, 6, 0x607d8b);    // Raven Hill Fortress
+    addBox(0, 1.5, 0, 8, 3, 2, 0x7f8c8d);
+    addBox(-14, 1.5, 14, 4, 3, 3, 0x8d6e63);
+    addBox(14, 1.5, 14, 4, 3, 3, 0x8d6e63);
+    addBox(-14, 1.5, -14, 4, 3, 3, 0x8d6e63);
+    addBox(14, 1.5, -14, 4, 3, 3, 0x8d6e63);
+    addBox(0, 3, -26, 10, 6, 4, 0x607d8b);
 
-    // Capture Point Flags (Blue = Eagle, White = Neutral, Red = Raven)
-    function createFlag(x, z, color) {
+    // 4. FLAGS
+    const flags = [];
+    function createFlag(name, x, z, team) {
       const pole = new THREE.Mesh(
         new THREE.CylinderGeometry(0.15, 0.15, 8),
         new THREE.MeshStandardMaterial({ color: 0x333333 })
@@ -118,116 +267,627 @@
       pole.position.set(x, 4, z);
       scene.add(pole);
 
-      const banner = new THREE.Mesh(
-        new THREE.BoxGeometry(2.5, 1.4, 0.1),
-        new THREE.MeshStandardMaterial({ color })
-      );
+      const bannerMat = new THREE.MeshStandardMaterial({ 
+        color: team === 'blue' ? 0x1565c0 : team === 'red' ? 0xc62828 : 0xffffff 
+      });
+      const banner = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.4, 0.1), bannerMat);
       banner.position.set(x + 1.25, 7, z);
       scene.add(banner);
-    }
-    createFlag(0, 35, 0x1565c0);   // Eagle Base Flag (Blue)
-    createFlag(0, 0, 0xffffff);    // Center Island Flag (Neutral)
-    createFlag(0, -35, 0xc62828);  // Raven Base Flag (Red)
 
-    // 4. FIRST-PERSON WEAPON VIEWMODEL
-    const gun = new THREE.Mesh(
-      new THREE.BoxGeometry(0.15, 0.18, 0.7),
-      new THREE.MeshStandardMaterial({ color: 0x222222 })
-    );
+      flags.push({ name, pos: new THREE.Vector3(x, 0, z), team, captureProgress: team === 'blue' ? 100 : team === 'red' ? -100 : 0, bannerMat });
+    }
+    createFlag('Eagle Base', 0, 35, 'blue');
+    createFlag('Island Center', 0, 0, 'neutral');
+    createFlag('Raven Base', 0, -35, 'red');
+
+    // 5. VEHICLES & FLYABLE JETS
+    const vehicles = [];
+    function createJeep(x, z) {
+      const group = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 4.2), new THREE.MeshStandardMaterial({ color: 0x1565c0 }));
+      body.position.y = 0.6; body.castShadow = true; group.add(body);
+      group.position.set(x, 0, z); scene.add(group);
+      return { mesh: group, type: 'jeep', speed: 0, maxSpeed: 22, turnSpeed: 2.2 };
+    }
+    function createTank(x, z) {
+      const group = new THREE.Group();
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.2, 5.5), new THREE.MeshStandardMaterial({ color: 0x0d47a1 }));
+      hull.position.y = 0.8; hull.castShadow = true; group.add(hull);
+      const turret = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.0, 2.5), new THREE.MeshStandardMaterial({ color: 0x1976d2 }));
+      turret.position.set(0, 1.7, 0.2); group.add(turret);
+      group.position.set(x, 0, z); scene.add(group);
+      return { mesh: group, type: 'tank', speed: 0, maxSpeed: 14, turnSpeed: 1.6 };
+    }
+    function createJet(x, z) {
+      const group = new THREE.Group();
+      const fuselage = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.0, 6.5), new THREE.MeshStandardMaterial({ color: 0x1565c0 }));
+      fuselage.position.y = 0.8; fuselage.castShadow = true; group.add(fuselage);
+      const wings = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.2, 2.5), new THREE.MeshStandardMaterial({ color: 0x0d47a1 }));
+      wings.position.set(0, 0.8, -0.5); group.add(wings);
+      group.position.set(x, 0, z); scene.add(group);
+      return { mesh: group, type: 'jet', speed: 35, maxSpeed: 75, altitude: 15, pitch: 0, yaw: 0 };
+    }
+
+    vehicles.push(createJeep(-8, 30));
+    vehicles.push(createTank(8, 30));
+    vehicles.push(createJet(0, 24)); // Fighter Jet on runway
+    let currentVehicle = null;
+
+    // 6. WEAPONS
+    const weaponCatalog = {
+      ar: { name: 'Assault Rifle', maxAmmo: 30, damage: 35, speed: 120, gravity: 9.8, recoil: 0.12, pellets: 1, spread: 0, explosive: false, canScope: false, color: 0x222222, scale: [0.15, 0.18, 0.75] },
+      sniper: { name: 'Sniper Rifle', maxAmmo: 5, damage: 115, speed: 220, gravity: 2.0, recoil: 0.25, pellets: 1, spread: 0, explosive: false, canScope: true, color: 0x37474f, scale: [0.12, 0.16, 1.15] },
+      shotgun: { name: 'Tactical Shotgun', maxAmmo: 6, damage: 22, speed: 95, gravity: 12.0, recoil: 0.28, pellets: 8, spread: 0.08, explosive: false, canScope: false, color: 0x4e342e, scale: [0.17, 0.19, 0.85] },
+      pistol: { name: 'Service Pistol', maxAmmo: 15, damage: 28, speed: 110, gravity: 9.8, recoil: 0.09, pellets: 1, spread: 0.01, explosive: false, canScope: false, color: 0x546e7a, scale: [0.11, 0.15, 0.42] },
+      rpg: { name: 'Rocket Launcher', maxAmmo: 1, damage: 150, speed: 55, gravity: 3.5, recoil: 0.35, pellets: 1, spread: 0, explosive: true, canScope: false, color: 0x33691e, scale: [0.24, 0.24, 1.05] }
+    };
+
+    let playerLoadout = [];
+    let currentSlot = 0;
+    let isScoped = false;
+
+    const ammoDisplay = document.getElementById('ammo');
+    const maxAmmoDisplay = document.getElementById('maxAmmo');
+    const sniperScopeUI = document.getElementById('sniper-scope');
+    const crosshairUI = document.getElementById('crosshair');
+    const interactionPrompt = document.getElementById('interaction-prompt');
+    const squadOrderHud = document.getElementById('squad-order-hud');
+
+    const gunMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
+    const gun = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), gunMat);
     gun.position.set(0.3, -0.25, -0.5);
     camera.add(gun);
     scene.add(camera);
 
-    // 5. FPS CONTROLS & MOVEMENT
+    function equipSlot(slotIndex) {
+      if (!playerLoadout[slotIndex]) return;
+      currentSlot = slotIndex;
+      const w = playerLoadout[slotIndex];
+      gun.scale.set(...w.scale);
+      gunMat.color.setHex(w.color);
+      ammoDisplay.textContent = w.ammo;
+      maxAmmoDisplay.textContent = w.maxAmmo;
+      document.getElementById('slot-0').classList.toggle('active', slotIndex === 0);
+      document.getElementById('slot-1').classList.toggle('active', slotIndex === 1);
+      if (!w.canScope && isScoped) toggleScope(false);
+    }
+
+    function toggleScope(state) {
+      isScoped = state;
+      camera.fov = isScoped ? 22 : 75;
+      camera.updateProjectionMatrix();
+      sniperScopeUI.style.display = isScoped ? 'block' : 'none';
+      crosshairUI.style.display = isScoped ? 'none' : 'block';
+      gun.visible = !isScoped;
+    }
+
+    function reload() {
+      const w = playerLoadout[currentSlot];
+      if (!w) return;
+      w.ammo = w.maxAmmo;
+      ammoDisplay.textContent = w.ammo;
+    }
+
+    // 7. GAME STATE & MAP
+    let matchStarted = false;
+    let gameOver = false;
+    let mapOpen = false;
+    let playerHP = 100;
+    let blueTickets = 200;
+    let redTickets = 200;
+    let squadOrder = { type: 'follow', targetFlag: null };
+
+    const hpDisplay = document.getElementById('hp');
+    const blueTicketsDisplay = document.getElementById('blueTickets');
+    const redTicketsDisplay = document.getElementById('redTickets');
+    const flagHud = document.getElementById('flag-hud');
+    const killfeed = document.getElementById('killfeed');
+    const deployMenu = document.getElementById('deploy-menu');
+    const pauseOverlay = document.getElementById('pause-overlay');
+    const tacticalMapUI = document.getElementById('tactical-map');
+    const tacticalCanvas = document.getElementById('tactical-canvas');
+    const tCtx = tacticalCanvas.getContext('2d');
+    const botSlider = document.getElementById('bot-slider');
+    const botCountLabel = document.getElementById('bot-count-label');
+
+    botSlider.addEventListener('input', () => {
+      const total = parseInt(botSlider.value, 10);
+      botCountLabel.textContent = `${total} (${total / 2} vs ${total / 2})`;
+    });
+
+    function logKill(text, color) {
+      const line = document.createElement('div');
+      line.textContent = text; line.style.color = color;
+      killfeed.prepend(line);
+      if (killfeed.children.length > 5) killfeed.lastChild.remove();
+    }
+
     const controls = new PointerLockControls(camera, document.body);
-    const instructions = document.getElementById('instructions');
-    instructions.addEventListener('click', () => controls.lock());
-    controls.addEventListener('lock', () => instructions.style.display = 'none');
-    controls.addEventListener('unlock', () => instructions.style.display = 'flex');
+
+    document.getElementById('deploy-btn').addEventListener('click', () => {
+      const primaryKey = document.getElementById('primary-select').value;
+      const secondaryKey = document.getElementById('secondary-select').value;
+      const totalBots = parseInt(botSlider.value, 10);
+      const startingTickets = parseInt(document.getElementById('ticket-select').value, 10);
+
+      playerLoadout = [
+        { ...weaponCatalog[primaryKey], ammo: weaponCatalog[primaryKey].maxAmmo },
+        { ...weaponCatalog[secondaryKey], ammo: weaponCatalog[secondaryKey].maxAmmo }
+      ];
+      document.getElementById('slot-0').textContent = `[1] ${playerLoadout[0].name}`;
+      document.getElementById('slot-1').textContent = `[2] ${playerLoadout[1].name}`;
+      equipSlot(0);
+
+      blueTickets = startingTickets; redTickets = startingTickets;
+      blueTicketsDisplay.textContent = blueTickets; redTicketsDisplay.textContent = redTickets;
+
+      const perTeam = Math.floor(totalBots / 2);
+      for (let i = 0; i < perTeam; i++) {
+        spawnBot('blue', i); spawnBot('red', i);
+      }
+
+      matchStarted = true;
+      deployMenu.style.display = 'none';
+      controls.lock();
+    });
+
+    function toggleTacticalMap() {
+      mapOpen = !mapOpen;
+      tacticalMapUI.style.display = mapOpen ? 'flex' : 'none';
+      if (mapOpen) controls.unlock();
+      else if (!gameOver) controls.lock();
+    }
 
     const keys = {};
     document.addEventListener('keydown', (e) => {
       keys[e.code] = true;
+      if (!matchStarted) return;
       if (e.code === 'KeyR') reload();
+      if (e.code === 'Digit1') equipSlot(0);
+      if (e.code === 'Digit2') equipSlot(1);
+      if (e.code === 'KeyM') toggleTacticalMap();
+
+      if (e.code === 'KeyG') {
+        let nearestFlag = null; let minDist = 15;
+        for (const f of flags) {
+          const d = camera.position.distanceTo(f.pos);
+          if (d < minDist) { minDist = d; nearestFlag = f; }
+        }
+        if (nearestFlag) {
+          squadOrder = { type: 'attack', targetFlag: nearestFlag };
+          squadOrderHud.textContent = `Squad Order: ATTACK ${nearestFlag.name}`;
+          logKill(`Squad Leader: Attack ${nearestFlag.name}!`, '#4fc3f7');
+        } else {
+          squadOrder = { type: 'follow', targetFlag: null };
+          squadOrderHud.textContent = `Squad Order: FOLLOW ME`;
+          logKill('Squad Leader: Fall in and follow me!', '#4fc3f7');
+        }
+      }
+
+      if (e.code === 'KeyF') {
+        if (currentVehicle) {
+          camera.position.copy(currentVehicle.mesh.position).add(new THREE.Vector3(3, 2, 0));
+          gun.visible = true; currentVehicle = null;
+        } else {
+          for (const v of vehicles) {
+            if (camera.position.distanceTo(v.mesh.position) < 5.5) {
+              currentVehicle = v; gun.visible = false;
+              if (isScoped) toggleScope(false);
+              break;
+            }
+          }
+        }
+      }
     });
     document.addEventListener('keyup', (e) => keys[e.code] = false);
+    document.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    let velocityY = 0;
-    let canJump = true;
+    let velocityY = 0; let canJump = true;
 
-    // 6. SHOOTING & BULLET PHYSICS
-    let ammo = 30;
+    // 8. PROJECTILES & EXPLOSIONS
     const bullets = [];
-    const ammoDisplay = document.getElementById('ammo');
+    const explosions = [];
 
-    function reload() {
-      ammo = 30;
-      ammoDisplay.textContent = ammo;
+    function spawnProjectile(origin, direction, team, options = {}) {
+      const isRocket = options.explosive || false;
+      const proj = new THREE.Mesh(
+        new THREE.SphereGeometry(isRocket ? 0.35 : 0.09),
+        new THREE.MeshBasicMaterial({ color: isRocket ? 0xff9800 : (team === 'blue' ? 0x4fc3f7 : 0xff5252) })
+      );
+      proj.position.copy(origin);
+      proj.userData = {
+        velocity: direction.clone().normalize().multiplyScalar(options.speed || 115),
+        gravity: options.gravity ?? 9.8, damage: options.damage || 35,
+        explosive: isRocket, team, isPlayer: options.isPlayer || false
+      };
+      bullets.push(proj);
+      scene.add(proj);
+    }
+
+    function createExplosion(pos, team, isPlayer) {
+      const boom = new THREE.Mesh(
+        new THREE.SphereGeometry(1.2, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0xff5722, transparent: true, opacity: 0.85 })
+      );
+      boom.position.copy(pos); scene.add(boom);
+      explosions.push({ mesh: boom, age: 0 });
+
+      for (const bot of bots) {
+        if (bot.alive && bot.team !== team) {
+          if (bot.mesh.position.distanceTo(pos) < 10) {
+            bot.hp -= 180;
+            if (bot.hp <= 0) killBot(bot, isPlayer ? 'You [Explosive]' : 'AI', pos);
+          }
+        }
+      }
     }
 
     document.addEventListener('mousedown', (e) => {
-      if (!controls.isLocked || e.button !== 0 || ammo <= 0) return;
+      if (!controls.isLocked || !matchStarted || gameOver || mapOpen) return;
 
-      ammo--;
-      ammoDisplay.textContent = ammo;
+      if (currentVehicle) {
+        if (e.button === 0) {
+          const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+          const spawnPos = currentVehicle.mesh.position.clone().add(new THREE.Vector3(0, 1.5, 0)).addScaledVector(dir, 3.0);
+          spawnProjectile(spawnPos, dir, 'blue', {
+            speed: currentVehicle.type === 'jet' ? 180 : 90,
+            gravity: currentVehicle.type === 'jet' ? 0 : 1.5,
+            damage: currentVehicle.type === 'jet' ? 100 : 200,
+            explosive: true, isPlayer: true
+          });
+        }
+        return;
+      }
 
-      // Gun recoil kick
-      gun.position.z = -0.38;
+      const w = playerLoadout[currentSlot];
+      if (e.button === 2 && w.canScope) { toggleScope(!isScoped); return; }
 
-      // Spawn tracer bullet
-      const bullet = new THREE.Mesh(
-        new THREE.SphereGeometry(0.08),
-        new THREE.MeshBasicMaterial({ color: 0xffeb3b })
-      );
-      bullet.position.copy(camera.position);
+      if (e.button === 0) {
+        if (w.ammo <= 0) return;
+        w.ammo--; ammoDisplay.textContent = w.ammo;
+        gun.position.z = -0.5 + w.recoil;
 
-      const dir = new THREE.Vector3();
-      camera.getWorldDirection(dir);
-      bullet.userData.velocity = dir.multiplyScalar(120); // Bullet speed
-      bullets.push(bullet);
-      scene.add(bullet);
+        const baseDir = new THREE.Vector3(); camera.getWorldDirection(baseDir);
+        for (let p = 0; p < w.pellets; p++) {
+          const dir = baseDir.clone();
+          if (w.spread > 0) {
+            dir.x += (Math.random() - 0.5) * w.spread;
+            dir.y += (Math.random() - 0.5) * w.spread;
+            dir.z += (Math.random() - 0.5) * w.spread;
+          }
+          spawnProjectile(camera.position, dir, 'blue', {
+            speed: w.speed, gravity: w.gravity, damage: w.damage, explosive: w.explosive, isPlayer: true
+          });
+        }
+      }
     });
 
-    // 7. MAIN GAME LOOP
+    function getSpawnPosition(team) {
+      const ownedFlags = flags.filter(f => f.team === team);
+      const targetFlag = ownedFlags.length > 0 ? ownedFlags[Math.floor(Math.random() * ownedFlags.length)] : flags[team === 'blue' ? 0 : 2];
+      return new THREE.Vector3(targetFlag.pos.x + (Math.random() - 0.5) * 10, 2, targetFlag.pos.z + (Math.random() - 0.5) * 10);
+    }
+
+    // 9. BOTS SETUP
+    const bots = [];
+    function createBotMesh(team) {
+      const group = new THREE.Group();
+      const bodyColor = team === 'blue' ? 0x1565c0 : 0xc62828;
+      const headColor = team === 'blue' ? 0x0d47a1 : 0x8e0000;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.2, 0.45), new THREE.MeshStandardMaterial({ color: bodyColor }));
+      body.position.y = 1.0; body.castShadow = true; group.add(body);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial({ color: headColor }));
+      head.position.y = 1.9; head.castShadow = true; group.add(head);
+      group.position.set(0, 0, 0); scene.add(group);
+      return group;
+    }
+
+    function spawnBot(team, index) {
+      const mesh = createBotMesh(team);
+      const bot = {
+        name: `${team === 'blue' ? 'Eagle' : 'Raven'}-${index + 1}`,
+        team, mesh, hp: 100, alive: true, respawnTimer: 0,
+        shootCooldown: Math.random() * 1.5,
+        ragdollVel: new THREE.Vector3(), ragdollSpin: new THREE.Vector3()
+      };
+      resetBotPosition(bot); bots.push(bot);
+    }
+
+    function resetBotPosition(bot) {
+      const spawnPos = getSpawnPosition(bot.team);
+      bot.mesh.position.copy(spawnPos); bot.mesh.rotation.set(0, 0, 0);
+      bot.hp = 100; bot.alive = true;
+    }
+
+    function killBot(bot, killerName, blastOrigin = null) {
+      if (!bot.alive) return;
+      bot.alive = false; bot.respawnTimer = 4.0;
+      if (blastOrigin) {
+        const pushDir = bot.mesh.position.clone().sub(blastOrigin).normalize();
+        bot.ragdollVel.set(pushDir.x * 16, 12, pushDir.z * 16);
+      } else {
+        bot.ragdollVel.set((Math.random() - 0.5) * 6, 5, (Math.random() - 0.5) * 6);
+      }
+      bot.ragdollSpin.set((Math.random() - 0.5) * 10, 0, (Math.random() - 0.5) * 10);
+
+      if (bot.team === 'blue') {
+        blueTickets = Math.max(0, blueTickets - 1);
+        blueTicketsDisplay.textContent = Math.round(blueTickets);
+        logKill(`${killerName} eliminated ${bot.name}`, '#ef5350');
+      } else {
+        redTickets = Math.max(0, redTickets - 1);
+        redTicketsDisplay.textContent = Math.round(redTickets);
+        logKill(`${killerName} eliminated ${bot.name}`, '#4fc3f7');
+      }
+    }
+
+    // 10. TACTICAL MAP DRAWING
+    function drawTacticalMap() {
+      tCtx.fillStyle = '#2e5a27'; tCtx.fillRect(0, 0, 600, 600);
+      tCtx.strokeStyle = 'rgba(255,255,255,0.08)'; tCtx.lineWidth = 1;
+      for (let i = 0; i < 600; i += 60) {
+        tCtx.beginPath(); tCtx.moveTo(i, 0); tCtx.lineTo(i, 600); tCtx.stroke();
+        tCtx.beginPath(); tCtx.moveTo(0, i); tCtx.lineTo(600, i); tCtx.stroke();
+      }
+      function toMapCoords(x, z) { return { x: (x + 55) / 110 * 600, y: (z + 55) / 110 * 600 }; }
+
+      for (const f of flags) {
+        const pt = toMapCoords(f.pos.x, f.pos.z);
+        tCtx.fillStyle = f.team === 'blue' ? '#4fc3f7' : f.team === 'red' ? '#ef5350' : '#ffffff';
+        tCtx.beginPath(); tCtx.arc(pt.x, pt.y, 9, 0, Math.PI * 2); tCtx.fill();
+        tCtx.strokeStyle = '#000'; tCtx.lineWidth = 2; tCtx.stroke();
+      }
+      for (const v of vehicles) {
+        const pt = toMapCoords(v.mesh.position.x, v.mesh.position.z);
+        tCtx.fillStyle = v.type === 'jet' ? '#00e5ff' : '#ffeb3b';
+        tCtx.fillRect(pt.x - 5, pt.y - 5, 10, 10);
+      }
+      for (const b of bots) {
+        if (!b.alive) continue;
+        const pt = toMapCoords(b.mesh.position.x, b.mesh.position.z);
+        tCtx.fillStyle = b.team === 'blue' ? '#1565c0' : '#c62828';
+        tCtx.beginPath(); tCtx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2); tCtx.fill();
+      }
+      const pPt = toMapCoords(camera.position.x, camera.position.z);
+      tCtx.fillStyle = '#ffffff';
+      tCtx.beginPath(); tCtx.arc(pPt.x, pPt.y, 6.5, 0, Math.PI * 2); tCtx.fill();
+      tCtx.strokeStyle = '#000'; tCtx.lineWidth = 2; tCtx.stroke();
+    }
+
+    // 11. MAIN GAME LOOP
     const clock = new THREE.Clock();
     function animate() {
       requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.1);
 
-      if (controls.isLocked) {
-        const speed = keys['ShiftLeft'] ? 18 : 10;
+      if (mapOpen) { drawTacticalMap(); return; }
+      if (!matchStarted || gameOver) { renderer.render(scene, camera); return; }
+
+      // Vehicle & Jet Driving / Flying
+      if (currentVehicle) {
+        if (currentVehicle.type === 'jet') {
+          let throttle = 0; let steering = 0; let pitch = 0;
+          if (keys['KeyW']) throttle = 1;
+          if (keys['KeyS']) throttle = -1;
+          if (keys['KeyA']) steering = 1;
+          if (keys['KeyD']) steering = -1;
+          if (keys['Space']) pitch = 1;
+          if (keys['ShiftLeft'] || keys['ControlLeft']) pitch = -1;
+
+          currentVehicle.speed += throttle * 25 * dt;
+          currentVehicle.speed = Math.max(25, Math.min(currentVehicle.maxSpeed, currentVehicle.speed));
+          currentVehicle.mesh.rotation.y += steering * 1.8 * dt;
+          currentVehicle.mesh.position.y = Math.max(5, currentVehicle.mesh.position.y + pitch * 15 * dt);
+
+          const moveDir = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), currentVehicle.mesh.rotation.y);
+          currentVehicle.mesh.position.addScaledVector(moveDir, currentVehicle.speed * dt);
+
+          camera.position.copy(currentVehicle.mesh.position).add(new THREE.Vector3(0, 4, -10).applyAxisAngle(new THREE.Vector3(0, 1, 0), currentVehicle.mesh.rotation.y));
+          camera.lookAt(currentVehicle.mesh.position.clone().add(new THREE.Vector3(0, 2, 5)));
+        } else {
+          let throttle = 0; let steering = 0;
+          if (keys['KeyW']) throttle = 1;
+          if (keys['KeyS']) throttle = -1;
+          if (keys['KeyA']) steering = 1;
+          if (keys['KeyD']) steering = -1;
+
+          currentVehicle.speed += throttle * 12 * dt;
+          currentVehicle.speed *= 0.95;
+          currentVehicle.speed = Math.max(-currentVehicle.maxSpeed * 0.4, Math.min(currentVehicle.maxSpeed, currentVehicle.speed));
+
+          if (Math.abs(currentVehicle.speed) > 0.5) {
+            currentVehicle.mesh.rotation.y += steering * currentVehicle.turnSpeed * dt * (currentVehicle.speed > 0 ? 1 : -1);
+          }
+          const moveDir = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), currentVehicle.mesh.rotation.y);
+          currentVehicle.mesh.position.addScaledVector(moveDir, currentVehicle.speed * dt);
+
+          camera.position.copy(currentVehicle.mesh.position).add(new THREE.Vector3(0, 3.2, -6).applyAxisAngle(new THREE.Vector3(0, 1, 0), currentVehicle.mesh.rotation.y));
+          camera.lookAt(currentVehicle.mesh.position.clone().add(new THREE.Vector3(0, 1.5, 0)));
+        }
+      } else if (controls.isLocked) {
+        const speed = isScoped ? 4 : (keys['ShiftLeft'] ? 18 : 10);
         if (keys['KeyW']) controls.moveForward(speed * dt);
         if (keys['KeyS']) controls.moveForward(-speed * dt);
         if (keys['KeyA']) controls.moveRight(-speed * dt);
         if (keys['KeyD']) controls.moveRight(speed * dt);
 
-        if (keys['Space'] && canJump) {
-          velocityY = 9;
-          canJump = false;
-        }
-
-        // Gravity
+        if (keys['Space'] && canJump) { velocityY = 9; canJump = false; }
         velocityY -= 22 * dt;
         camera.position.y += velocityY * dt;
-        if (camera.position.y <= 2) {
-          camera.position.y = 2;
-          velocityY = 0;
-          canJump = true;
+        if (camera.position.y <= 2) { camera.position.y = 2; velocityY = 0; canJump = true; }
+
+        let nearVehicle = false;
+        for (const v of vehicles) {
+          if (camera.position.distanceTo(v.mesh.position) < 5.5) { nearVehicle = true; break; }
+        }
+        interactionPrompt.style.display = nearVehicle ? 'block' : 'none';
+      }
+
+      gun.position.z += (-0.5 - gun.position.z) * 15 * dt;
+
+      for (let i = explosions.length - 1; i >= 0; i--) {
+        const ex = explosions[i];
+        ex.age += dt;
+        const scale = 1 + ex.age * 16;
+        ex.mesh.scale.set(scale, scale, scale);
+        ex.mesh.material.opacity = Math.max(0, 0.85 - ex.age * 2.2);
+        if (ex.age > 0.4) { scene.remove(ex.mesh); explosions.splice(i, 1); }
+      }
+
+      // Flag Capture & Ticket Logic
+      for (const flag of flags) {
+        let blueNear = 0; let redNear = 0;
+        if (camera.position.distanceTo(flag.pos) < 6) blueNear++;
+        for (const bot of bots) {
+          if (bot.alive && bot.mesh.position.distanceTo(flag.pos) < 6) {
+            if (bot.team === 'blue') blueNear++; else redNear++;
+          }
+        }
+        if (blueNear > redNear) flag.captureProgress = Math.min(100, flag.captureProgress + dt * 25);
+        else if (redNear > blueNear) flag.captureProgress = Math.max(-100, flag.captureProgress - dt * 25);
+
+        if (flag.captureProgress >= 100 && flag.team !== 'blue') {
+          flag.team = 'blue'; flag.bannerMat.color.setHex(0x1565c0);
+          logKill(`Eagle captured ${flag.name}!`, '#4fc3f7');
+        } else if (flag.captureProgress <= -100 && flag.team !== 'red') {
+          flag.team = 'red'; flag.bannerMat.color.setHex(0xc62828);
+          logKill(`Raven captured ${flag.name}!`, '#ef5350');
+        }
+        if (camera.position.distanceTo(flag.pos) < 7) {
+          flagHud.textContent = `Capturing ${flag.name}: ${Math.abs(Math.round(flag.captureProgress))}%`;
         }
       }
 
-      // Recover gun recoil
-      gun.position.z += (-0.5 - gun.position.z) * 15 * dt;
+      const blueFlags = flags.filter(f => f.team === 'blue').length;
+      const redFlags = flags.filter(f => f.team === 'red').length;
+      if (blueFlags > redFlags) redTickets = Math.max(0, redTickets - dt * 0.4);
+      if (redFlags > blueFlags) blueTickets = Math.max(0, blueTickets - dt * 0.4);
+      blueTicketsDisplay.textContent = Math.round(blueTickets);
+      redTicketsDisplay.textContent = Math.round(redTickets);
 
-      // Update bullets & bullet drop
+      if (blueTickets <= 0 || redTickets <= 0) {
+        gameOver = true;
+        if (isScoped) toggleScope(false);
+        controls.unlock();
+        pauseOverlay.style.display = 'flex';
+        pauseOverlay.innerHTML = `<h1>MATCH FINISHED</h1><h2>${blueTickets <= 0 ? 'RAVEN VICTORY!' : 'EAGLE VICTORY!'}</h2><p>Refresh page to start a new battle.</p>`;
+        return;
+      }
+
+      // Update AI Bots
+      for (const bot of bots) {
+        if (!bot.alive) {
+          bot.ragdollVel.y -= 18 * dt;
+          bot.mesh.position.addScaledVector(bot.ragdollVel, dt);
+          bot.mesh.rotation.x += bot.ragdollSpin.x * dt;
+          bot.mesh.rotation.z += bot.ragdollSpin.z * dt;
+          if (bot.mesh.position.y < 0.3) { bot.mesh.position.y = 0.3; bot.ragdollVel.multiplyScalar(0.5); }
+          bot.respawnTimer -= dt;
+          if (bot.respawnTimer <= 0) resetBotPosition(bot);
+          continue;
+        }
+
+        let moveTarget;
+        const distToPlayer = bot.team === 'blue' ? bot.mesh.position.distanceTo(camera.position) : 999;
+        if (bot.team === 'blue' && squadOrder.type === 'follow' && distToPlayer < 25) {
+          moveTarget = camera.position;
+        } else if (bot.team === 'blue' && squadOrder.type === 'attack' && squadOrder.targetFlag) {
+          moveTarget = squadOrder.targetFlag.pos;
+        } else {
+          const targetFlag = flags.find(f => f.team !== bot.team) || flags[1];
+          moveTarget = targetFlag.pos;
+        }
+
+        let nearestEnemyPos = null; let nearestDist = 42;
+        for (const other of bots) {
+          if (other.alive && other.team !== bot.team) {
+            const d = bot.mesh.position.distanceTo(other.mesh.position);
+            if (d < nearestDist) { nearestDist = d; nearestEnemyPos = other.mesh.position; }
+          }
+        }
+        if (bot.team === 'red') {
+          const dPlayer = bot.mesh.position.distanceTo(camera.position);
+          if (dPlayer < nearestDist) { nearestDist = dPlayer; nearestEnemyPos = camera.position; }
+        }
+
+        const dirToMove = moveTarget.clone().sub(bot.mesh.position);
+        dirToMove.y = 0;
+        if (dirToMove.length() > 3 && (!nearestEnemyPos || nearestDist > 16)) {
+          dirToMove.normalize();
+          for (const obs of obstacles) {
+            const toObs = new THREE.Vector3(obs.x - bot.mesh.position.x, 0, obs.z - bot.mesh.position.z);
+            if (toObs.length() < obs.radius + 1.2) {
+              dirToMove.x += -toObs.z * 0.8; dirToMove.z += toObs.x * 0.8;
+              dirToMove.normalize();
+            }
+          }
+          bot.mesh.position.addScaledVector(dirToMove, 5.5 * dt);
+        }
+
+        if (nearestEnemyPos) {
+          bot.mesh.lookAt(nearestEnemyPos.x, bot.mesh.position.y, nearestEnemyPos.z);
+          bot.shootCooldown -= dt;
+          if (bot.shootCooldown <= 0) {
+            bot.shootCooldown = 0.7 + Math.random() * 0.8;
+            const muzzle = bot.mesh.position.clone().add(new THREE.Vector3(0, 1.3, 0));
+            const aimDir = nearestEnemyPos.clone().add(new THREE.Vector3(
+              (Math.random() - 0.5) * 2.2, 1.1 + (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 2.2
+            )).sub(muzzle);
+            spawnProjectile(muzzle, aimDir, bot.team, { speed: 115, gravity: 9.8, damage: 25 });
+          }
+        } else {
+          bot.mesh.lookAt(moveTarget.x, bot.mesh.position.y, moveTarget.z);
+        }
+      }
+
+      // Projectiles & Collisions
       for (let i = bullets.length - 1; i >= 0; i--) {
         const b = bullets[i];
-        b.userData.velocity.y -= 9.8 * dt; // Gravity bullet drop
+        b.userData.velocity.y -= b.userData.gravity * dt;
         b.position.addScaledVector(b.userData.velocity, dt);
 
-        if (b.position.y < -2 || b.position.length() > 300) {
-          scene.remove(b);
-          bullets.splice(i, 1);
+        let hit = false;
+        for (const obs of obstacles) {
+          if (Math.abs(b.position.x - obs.x) < obs.radius * 0.8 &&
+              Math.abs(b.position.z - obs.z) < obs.radius * 0.8 &&
+              b.position.y < 3.5) {
+            hit = true; break;
+          }
+        }
+
+        if (!hit) {
+          for (const bot of bots) {
+            if (bot.alive && bot.team !== b.userData.team) {
+              const botCenter = bot.mesh.position.clone().add(new THREE.Vector3(0, 1.1, 0));
+              if (b.position.distanceTo(botCenter) < 1.1) {
+                hit = true;
+                if (!b.userData.explosive) {
+                  bot.hp -= b.userData.damage;
+                  if (bot.hp <= 0) killBot(bot, b.userData.isPlayer ? 'You' : 'AI');
+                }
+                break;
+              }
+            }
+          }
+        }
+
+        if (!hit && b.userData.team === 'red') {
+          if (b.position.distanceTo(camera.position) < 1.0) {
+            hit = true;
+            playerHP -= 15; hpDisplay.textContent = playerHP;
+            if (playerHP <= 0) {
+              playerHP = 100; hpDisplay.textContent = playerHP;
+              camera.position.copy(getSpawnPosition('blue'));
+              blueTickets = Math.max(0, blueTickets - 1);
+              blueTicketsDisplay.textContent = Math.round(blueTickets);
+              logKill('Raven AI eliminated You', '#ef5350');
+            }
+          }
+        }
+
+        if (hit || b.position.y <= -2 || b.position.length() > 400) {
+          if (b.userData.explosive) createExplosion(b.position, b.userData.team, b.userData.isPlayer);
+          scene.remove(b); bullets.splice(i, 1);
         }
       }
 
