@@ -93,78 +93,148 @@ function part(group, w, h, d, color, x, y, z, rough = 0.55, metal = 0.55, rot = 
 export function buildViewModel(def) {
   const g = new THREE.Group();
   const L = def.len || 0.8;
-  const dark = 0x1b1d20, body = 0x2e3236, tan = 0x6b6248, wood = 0x5a3d22;
+  const dark = 0x17191c, steel = 0x3a3f44, poly = 0x26292c, tan = 0x8a7c5b, wood = 0x6a4526;
+  const brass = 0xb08a3e;
+
+  const box = (w, h, d, color, x, y, z, rough = 0.55, metal = 0.5, rot = null) =>
+    part(g, w, h, d, color, x, y, z, rough, metal, rot);
+  // Barrel sections are cylinders so muzzles and gas blocks read as round.
+  const tube = (r, len, color, x, y, z, rough = 0.4, metal = 0.75, seg = 12) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), gm(color, rough, metal));
+    m.rotation.x = Math.PI / 2;
+    m.position.set(x, y, z);
+    g.add(m);
+    return m;
+  };
+  const rail = (len, y, z, color = 0x121417) => {
+    box(0.042, 0.014, len, color, 0, y, z, 0.45, 0.65);
+    const n = Math.max(3, Math.round(len / 0.045));
+    for (let i = 0; i < n; i++) {
+      box(0.05, 0.008, 0.012, color, 0, y + 0.012, z + len / 2 - 0.02 - i * (len / n), 0.5, 0.6);
+    }
+  };
+  const irons = (y, zFront, zRear) => {
+    box(0.012, 0.05, 0.014, dark, 0, y + 0.026, zFront, 0.45, 0.7);
+    box(0.05, 0.012, 0.014, dark, 0, y + 0.012, zFront, 0.45, 0.7);
+    box(0.04, 0.03, 0.012, dark, 0, y + 0.016, zRear, 0.45, 0.7);
+    box(0.012, 0.018, 0.012, 0x0a0b0c, 0, y + 0.022, zRear, 0.4, 0.6);
+  };
+  const optic = (y, z, len = 0.2) => {
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, len, 16), gm(0x141618, 0.42, 0.62));
+    t.rotation.x = Math.PI / 2;
+    t.position.set(0, y + 0.055, z);
+    g.add(t);
+    const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.034, 0.05, 16), gm(0x101214, 0.4, 0.66));
+    bell.rotation.x = Math.PI / 2;
+    bell.position.set(0, y + 0.055, z - len / 2 - 0.02);
+    g.add(bell);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.037, 18), gm(0x2b4a63, 0.15, 0.9));
+    lens.position.set(0, y + 0.055, z - len / 2 - 0.047);
+    lens.rotation.y = Math.PI;
+    g.add(lens);
+    box(0.05, 0.03, 0.03, dark, 0, y + 0.02, z + len / 2 - 0.03); // rear ring
+    box(0.05, 0.03, 0.03, dark, 0, y + 0.02, z - len / 2 + 0.03);
+  };
+  const magCurve = (x, y, z, color, tall = 1) => {
+    for (let i = 0; i < 3; i++) {
+      box(0.055, 0.07 * tall, 0.085, color, x, y - i * 0.062 * tall, z + i * 0.012, 0.6, 0.3, [i * 0.16, 0, 0]);
+    }
+  };
 
   if (def.cat === 'pistol') {
-    part(g, 0.055, 0.075, 0.22, body, 0, 0, -0.06, 0.45, 0.6);
-    part(g, 0.045, 0.035, 0.2, dark, 0, 0.048, -0.06, 0.5, 0.5);
-    part(g, 0.05, 0.145, 0.06, dark, 0, -0.09, 0.035, 0.65, 0.25, [0.22, 0, 0]);
-    part(g, 0.02, 0.02, 0.05, 0xcccccc, 0, 0.066, -0.15, 0.3, 0.8);
-    part(g, 0.03, 0.02, 0.03, 0xcccccc, 0, 0.066, 0.02, 0.3, 0.8);
+    box(0.052, 0.045, 0.19, steel, 0, 0.028, -0.04, 0.42, 0.7);          // slide
+    box(0.05, 0.008, 0.19, dark, 0, 0.052, -0.04, 0.5, 0.6);              // slide top
+    for (let i = 0; i < 5; i++) box(0.055, 0.02, 0.006, dark, 0, 0.03, 0.02 + i * 0.012, 0.55, 0.5); // serrations
+    box(0.044, 0.032, 0.13, poly, 0, -0.006, -0.02, 0.7, 0.15);           // frame
+    box(0.046, 0.1, 0.05, poly, 0, -0.068, 0.045, 0.75, 0.12, [0.28, 0, 0]); // grip
+    box(0.048, 0.012, 0.052, dark, 0, -0.118, 0.062, 0.7, 0.2, [0.28, 0, 0]);
+    tube(0.011, 0.05, dark, 0, 0.028, -0.15, 0.35, 0.85);                 // muzzle
+    box(0.014, 0.012, 0.014, dark, 0, 0.066, -0.125, 0.4, 0.65);          // front sight
+    box(0.026, 0.012, 0.012, dark, 0, 0.066, 0.045, 0.4, 0.65);           // rear sight
+    box(0.03, 0.018, 0.03, dark, 0, -0.028, -0.035, 0.6, 0.4, [0.5, 0, 0]); // trigger guard
   } else if (def.cat === 'shotgun') {
-    part(g, 0.07, 0.1, 0.5, body, 0, 0, -0.2, 0.45, 0.6);
-    part(g, 0.045, 0.045, 0.62, dark, 0, 0.035, -0.5, 0.5, 0.7);
-    part(g, 0.06, 0.06, 0.3, tan, 0, -0.02, -0.34, 0.8, 0.1);
-    part(g, 0.07, 0.1, 0.22, wood, 0, -0.02, 0.18, 0.8, 0.05);
-    part(g, 0.05, 0.13, 0.06, dark, 0, -0.1, 0.02, 0.6, 0.2, [0.2, 0, 0]);
-    part(g, 0.02, 0.02, 0.04, 0xdddddd, 0, 0.075, -0.72, 0.3, 0.8);
+    box(0.062, 0.085, 0.3, steel, 0, 0, -0.12, 0.42, 0.65);               // receiver
+    box(0.05, 0.06, 0.36, poly, 0, -0.005, -0.44, 0.7, 0.15);             // forend
+    for (let i = 0; i < 6; i++) box(0.054, 0.012, 0.03, dark, 0, -0.02, -0.3 - i * 0.03); // pump ribs
+    tube(0.014, 0.5, dark, 0, 0.038, -0.5, 0.35, 0.85);                   // barrel
+    tube(0.02, 0.09, steel, 0, 0.038, -0.76, 0.4, 0.7);                   // muzzle
+    tube(0.017, 0.42, dark, 0, -0.032, -0.42, 0.45, 0.7);                 // mag tube
+    box(0.055, 0.085, 0.24, wood, 0, -0.02, 0.14, 0.7, 0.05, [-0.06, 0, 0]); // stock
+    box(0.06, 0.1, 0.03, dark, 0, -0.03, 0.27, 0.75, 0.1);                // butt pad
+    box(0.048, 0.1, 0.045, poly, 0, -0.075, 0.02, 0.75, 0.12, [0.24, 0, 0]); // grip
+    irons(0.05, -0.72, -0.06);
+    box(0.02, 0.008, 0.03, brass, 0.035, 0.01, -0.02);                     // shell on the lifter
   } else if (def.cat === 'lmg') {
-    part(g, 0.085, 0.11, 0.62, body, 0, 0, -0.16, 0.5, 0.5);
-    part(g, 0.05, 0.05, 0.62, dark, 0, 0.04, -0.62, 0.55, 0.6);
-    part(g, 0.09, 0.15, 0.14, dark, 0, -0.11, -0.06, 0.6, 0.3);
-    part(g, 0.075, 0.1, 0.3, wood, 0, -0.01, 0.28, 0.8, 0.05);
-    part(g, 0.045, 0.2, 0.12, tan, 0, -0.16, -0.3, 0.6, 0.1);
-    part(g, 0.04, 0.06, 0.02, 0xcccccc, 0, 0.085, -0.2, 0.3, 0.8);
-    [-0.05, 0.05].forEach((x) => part(g, 0.02, 0.16, 0.02, dark, x, -0.19, -0.42, 0.6, 0.4));
+    box(0.09, 0.11, 0.38, steel, 0, 0, -0.12, 0.45, 0.6);                 // receiver
+    box(0.075, 0.09, 0.2, dark, 0, 0.005, -0.36, 0.55, 0.4);              // barrel shroud
+    for (let i = 0; i < 5; i++) box(0.08, 0.012, 0.02, 0x0e1012, 0, 0.02, -0.28 - i * 0.045);
+    tube(0.017, 0.42, dark, 0, 0.028, -0.6, 0.35, 0.85);                  // barrel
+    tube(0.026, 0.08, steel, 0, 0.028, -0.84, 0.4, 0.7);                  // flash hider
+    box(0.12, 0.14, 0.16, dark, 0.02, -0.08, -0.06, 0.6, 0.3);            // ammo box
+    box(0.13, 0.012, 0.17, 0x6f6a4a, 0.02, -0.012, -0.06);                // belt cover
+    box(0.075, 0.1, 0.26, poly, 0, -0.01, 0.2, 0.7, 0.12);                 // stock
+    box(0.05, 0.11, 0.05, poly, 0, -0.075, 0.05, 0.75, 0.12, [0.22, 0, 0]); // grip
+    box(0.03, 0.34, 0.03, dark, 0.06, -0.12, -0.5, 0.55, 0.5, [0.5, 0, 0]); // bipod leg
+    box(0.03, 0.34, 0.03, dark, -0.06, -0.12, -0.5, 0.55, 0.5, [0.5, 0, 0]);
+    rail(0.24, 0.062, -0.18);
+    irons(0.062, -0.78, -0.04);
   } else if (def.cat === 'dmr') {
-    part(g, 0.07, 0.1, 0.66, def.id === 'm82' ? tan : body, 0, 0, -0.16, 0.5, 0.4);
-    part(g, 0.05, 0.05, 0.72, dark, 0, 0.035, -0.66, 0.55, 0.6);
-    part(g, 0.075, 0.12, 0.26, def.id === 'm82' ? tan : wood, 0, -0.03, 0.3, 0.75, 0.08);
-    part(g, 0.05, 0.16, 0.1, dark, 0, -0.13, -0.02, 0.6, 0.3);
-    // Scope.
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.34, 14), gm(0x141618, 0.45, 0.6));
-    tube.rotation.x = Math.PI / 2;
-    tube.position.set(0, 0.105, -0.2);
-    g.add(tube);
-    part(g, 0.06, 0.06, 0.02, 0x0a0c0e, 0, 0.105, -0.38, 0.4, 0.5);
-    part(g, 0.02, 0.07, 0.02, dark, -0.04, 0.08, -0.02, 0.6, 0.4);
-    part(g, 0.02, 0.07, 0.02, dark, 0.04, 0.08, -0.02, 0.6, 0.4);
+    const furniture = def.id === 'm82' ? tan : wood;
+    box(0.075, 0.095, 0.42, def.id === 'm82' ? tan : steel, 0, 0, -0.14, 0.45, 0.55); // receiver
+    box(0.07, 0.075, 0.3, furniture, 0, 0.005, -0.42, 0.65, 0.15);        // forend
+    for (let i = 0; i < 4; i++) box(0.075, 0.01, 0.02, 0x0c0e10, 0, 0.04, -0.3 - i * 0.06);
+    tube(0.013, 0.62, dark, 0, 0.032, -0.66, 0.32, 0.85);                 // long barrel
+    tube(0.022, 0.1, steel, 0, 0.032, -0.98, 0.4, 0.72);                  // muzzle brake
+    for (let i = 0; i < 3; i++) box(0.05, 0.008, 0.012, 0x0a0b0c, 0, 0.032, -0.94 - i * 0.02); // brake ports
+    magCurve(0, -0.1, -0.12, dark, 0.9);
+    box(0.07, 0.09, 0.3, furniture, 0, -0.02, 0.22, 0.65, 0.12, [-0.05, 0, 0]); // stock
+    box(0.045, 0.055, 0.08, dark, 0, 0.04, 0.3, 0.7, 0.15);               // cheek riser
+    box(0.05, 0.1, 0.05, poly, 0, -0.075, 0.06, 0.75, 0.12, [0.22, 0, 0]);
+    optic(0.06, -0.16, def.id === 'm82' ? 0.34 : 0.26);
   } else if (def.cat === 'smg') {
-    part(g, 0.06, 0.09, 0.34, body, 0, 0, -0.1, 0.45, 0.55);
-    part(g, 0.04, 0.04, 0.24, dark, 0, 0.03, -0.38, 0.5, 0.6);
-    part(g, 0.04, 0.19, 0.08, dark, 0, -0.13, -0.06, 0.6, 0.3);
-    part(g, 0.05, 0.12, 0.05, dark, 0, -0.09, 0.06, 0.6, 0.2, [0.2, 0, 0]);
-    part(g, 0.05, 0.06, 0.16, dark, 0, 0.01, 0.16, 0.6, 0.4);
-    part(g, 0.02, 0.02, 0.03, 0xdddddd, 0, 0.065, -0.44, 0.3, 0.8);
-    part(g, 0.02, 0.02, 0.03, 0xdddddd, 0, 0.065, 0.02, 0.3, 0.8);
+    box(0.058, 0.085, 0.3, poly, 0, 0, -0.08, 0.62, 0.2);                 // receiver
+    box(0.05, 0.05, 0.2, dark, 0, 0.005, -0.31, 0.55, 0.4);               // handguard
+    tube(0.009, 0.16, dark, 0, 0.03, -0.42, 0.35, 0.85);                  // barrel
+    tube(0.015, 0.05, steel, 0, 0.03, -0.5, 0.4, 0.7);
+    box(0.045, 0.16, 0.06, dark, 0, -0.11, -0.06, 0.6, 0.4, [0.05, 0, 0]); // straight mag
+    box(0.048, 0.12, 0.045, poly, 0, -0.075, 0.06, 0.75, 0.12, [0.24, 0, 0]);
+    box(0.05, 0.05, 0.14, dark, 0, 0.03, 0.12, 0.6, 0.4);                 // folded stock
+    rail(0.16, 0.05, -0.24);
+    irons(0.05, -0.46, 0.0);
   } else {
-    // Assault rifles.
+    // Assault rifles: full receiver set, handguard, optic rail, curved mag.
     const tanGun = def.id === 'scar' || def.id === 'ak12';
-    part(g, 0.065, 0.095, 0.4, tanGun ? tan : body, 0, 0, -0.12, 0.45, 0.5);
-    part(g, 0.055, 0.07, 0.4, tanGun ? tan : body, 0, 0.005, -0.44, 0.5, 0.45);
-    part(g, 0.032, 0.032, 0.34, dark, 0, 0.035, -0.7, 0.5, 0.7);
-    part(g, 0.055, 0.055, 0.06, 0x0d0f11, 0, 0.035, -0.86, 0.4, 0.6);
-    part(g, 0.05, 0.17, 0.085, dark, 0, -0.13, -0.16, 0.6, 0.25, [0.06, 0, 0]);
-    part(g, 0.05, 0.12, 0.055, dark, 0, -0.1, 0.06, 0.6, 0.2, [0.2, 0, 0]);
-    part(g, 0.06, 0.075, 0.24, tanGun ? tan : body, 0, -0.01, 0.22, 0.55, 0.3);
-    part(g, 0.02, 0.02, 0.03, 0xdddddd, 0, 0.062, -0.78, 0.3, 0.8);
-    part(g, 0.03, 0.05, 0.02, 0x0a0a0a, 0, 0.05, 0.04, 0.4, 0.6);
-    part(g, 0.02, 0.02, 0.06, 0x333333, 0, 0.075, -0.44, 0.5, 0.5);
-    const rail = part(g, 0.035, 0.025, 0.26, 0x15171a, 0, 0.062, -0.42, 0.5, 0.5);
-    rail.castShadow = false;
+    const furn = tanGun ? tan : poly;
+    box(0.066, 0.092, 0.34, steel, 0, 0.004, -0.12, 0.42, 0.62);          // upper
+    box(0.062, 0.078, 0.28, furn, 0, -0.03, -0.1, 0.68, 0.18);            // lower
+    box(0.058, 0.07, 0.3, furn, 0, 0.002, -0.4, 0.66, 0.2);               // handguard
+    for (let i = 0; i < 4; i++) box(0.062, 0.012, 0.03, 0x0d0f11, 0, -0.01, -0.3 - i * 0.055);
+    tube(0.011, 0.36, dark, 0, 0.032, -0.68, 0.32, 0.88);                 // barrel
+    box(0.03, 0.045, 0.05, steel, 0, 0.032, -0.55, 0.45, 0.7);            // gas block
+    tube(0.017, 0.07, steel, 0, 0.032, -0.86, 0.4, 0.72);                 // muzzle brake
+    box(0.036, 0.008, 0.014, 0x090a0b, 0, 0.032, -0.83);
+    magCurve(0, -0.075, -0.1, dark, 1);
+    box(0.048, 0.11, 0.05, poly, 0, -0.08, 0.05, 0.75, 0.12, [0.22, 0, 0]); // pistol grip
+    box(0.06, 0.075, 0.24, furn, 0, -0.005, 0.22, 0.66, 0.18);            // stock
+    box(0.062, 0.095, 0.025, dark, 0, -0.01, 0.35, 0.75, 0.1);            // butt pad
+    box(0.03, 0.02, 0.06, steel, 0.036, 0.02, -0.02, 0.5, 0.6);           // charging handle
+    rail(0.26, 0.056, -0.2);
+    if (def.sight === 'scope') optic(0.056, -0.18, 0.24);
+    else irons(0.056, -0.84, 0.02);
+    if (tanGun) box(0.02, 0.02, 0.26, 0x15171a, 0.04, 0.02, -0.28);       // side rail
   }
 
   // Hands and sleeves.
-  const glove = 0x2b2f2a;
-  part(g, 0.075, 0.075, 0.085, glove, 0.012, -0.115, 0.05, 0.85, 0.05, [0.2, 0.1, 0]);
-  part(g, 0.07, 0.07, 0.09, glove, -0.02, -0.09, -0.3, 0.85, 0.05, [0.1, -0.1, 0]);
-  part(g, 0.1, 0.1, 0.16, 0x4a4f3d, 0.02, -0.16, 0.14, 0.95, 0, [0.35, 0, 0]);
-  part(g, 0.1, 0.1, 0.18, 0x4a4f3d, -0.03, -0.14, -0.36, 0.95, 0, [0.15, 0, 0]);
+  const glove = 0x33352c;
+  part(g, 0.072, 0.07, 0.09, glove, 0.01, -0.1, 0.045, 0.88, 0.04, [0.24, 0.12, 0]);
+  part(g, 0.066, 0.062, 0.09, glove, -0.018, -0.055, -0.36, 0.88, 0.04, [0.12, -0.14, 0]);
+  part(g, 0.1, 0.1, 0.2, 0x4b503c, 0.02, -0.155, 0.18, 0.95, 0, [0.4, 0, 0]);   // sleeve
+  part(g, 0.095, 0.095, 0.22, 0x4b503c, -0.03, -0.12, -0.44, 0.95, 0, [0.2, 0, 0]);
 
   g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
-  g.userData.muzzle = new THREE.Vector3(0, 0.035, -(L + 0.08));
-  g.userData.sightHeight = def.sight === 'scope' ? 0.105 : 0.062;
-  g.userData.adsZ = def.cat === 'pistol' ? -0.28 : def.sight === 'scope' ? -0.2 : -0.34;
+  g.userData.muzzle = new THREE.Vector3(0, 0.032, -(L + 0.06));
+  g.userData.sightHeight = def.sight === 'scope' ? 0.118 : 0.075;
+  g.userData.adsZ = def.cat === 'pistol' ? -0.28 : def.sight === 'scope' ? -0.16 : -0.32;
   return g;
 }
 

@@ -39,6 +39,9 @@
 - [x] Fixed-wing aircraft with cannon strafing runs, bombs and bot pilots
 - [x] Capital ships: aircraft carriers, cruisers and frigates with deck guns, CIWS and AA
 - [x] Naval task groups spawned on water with room to manoeuvre and fight
+- [x] Vehicle weapon stations with per-station ammo, HUD chips and wheel or 1-3 selection
+- [x] Helicopter crew AI that runs in, orbits at rocket range and lands to dismount
+- [x] Spray-pattern recoil, ejected casings, barrel heat wisps and rebuilt weapon models
 - [ ] Larger combined-arms maps with destructible ports
 - [ ] Weapon attachments (optics, grips, suppressors) that change stats
 - [ ] Killcam and spectator camera

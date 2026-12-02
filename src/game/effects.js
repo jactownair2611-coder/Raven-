@@ -18,6 +18,9 @@ function puffTexture() {
 
 const TRACER_GEO = new THREE.BoxGeometry(0.045, 0.045, 1);
 const TRACER_MAT = new THREE.MeshBasicMaterial({ color: 0xffd28a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+const CASING_GEO = new THREE.CylinderGeometry(0.007, 0.007, 0.026, 6);
+const CASING_MAT = new THREE.MeshStandardMaterial({ color: 0xb08a3e, roughness: 0.35, metalness: 0.85 });
+CASING_MAT.userData.shared = true;
 
 function sphereHit(p0, p1, c, r) {
   const dx = p1.x - p0.x, dy = p1.y - p0.y, dz = p1.z - p0.z;
@@ -79,6 +82,34 @@ export class Effects {
     s.scale.setScalar(0.5 + rand(0.5));
     this.scene.add(s);
     this.fx.push({ m: s, age: 0, life: 0.5, kind: 'impact', vel: new THREE.Vector3(normal.x * 1.2, 1.4, normal.z * 1.2) });
+  }
+
+  groundAt(x, z) {
+    const t = this.game?.terrain;
+    return t ? Math.max(t.height(x, z), t.waterY ?? -999) : 0;
+  }
+
+  // Spent brass, thrown to the right and dropped by gravity.
+  casing(pos, right) {
+    if (this.fx.length > 260) return;
+    const m = new THREE.Mesh(CASING_GEO, CASING_MAT);
+    m.position.copy(pos);
+    this.scene.add(m);
+    this.fx.push({
+      m, age: 0, life: 1.1, kind: 'casing', gravity: 1,
+      vel: new THREE.Vector3(right.x * rand(2.6, 1.4) + rand(0.5, -0.5), rand(2.2, 1.2), right.z * rand(2.6, 1.4)),
+      spin: new THREE.Vector3(rand(9, -9), rand(9, -9), rand(9, -9)),
+    });
+  }
+
+  // Thin wisp off a hot barrel after a long burst.
+  barrelSmoke(pos, dir) {
+    const mat = new THREE.SpriteMaterial({ map: this.tex, color: 0xb9bcb6, transparent: true, opacity: 0.32, depthWrite: false });
+    const s = new THREE.Sprite(mat);
+    s.position.copy(pos).addScaledVector(dir, 0.2);
+    s.scale.setScalar(0.22);
+    this.scene.add(s);
+    this.fx.push({ m: s, age: 0, life: 0.9, kind: 'vapor', grow: 2.4, vel: new THREE.Vector3(rand(0.35, -0.35), rand(0.9, 0.4), rand(0.35, -0.35)) });
   }
 
   muzzleFlash(pos, dir, big = false) {
@@ -396,6 +427,21 @@ export class Effects {
         e.m.rotation.y += e.spin.y * dt;
         e.m.material.opacity = Math.max(0, 1 - t);
         e.m.material.transparent = true;
+      } else if (e.kind === 'casing') {
+        e.vel.y -= 16 * dt;
+        e.m.position.addScaledVector(e.vel, dt);
+        e.m.rotation.x += e.spin.x * dt;
+        e.m.rotation.z += e.spin.z * dt;
+        if (e.m.position.y < this.groundAt(e.m.position.x, e.m.position.z) + 0.02) {
+          e.m.position.y = this.groundAt(e.m.position.x, e.m.position.z) + 0.02;
+          e.vel.set(e.vel.x * 0.35, Math.abs(e.vel.y) * 0.22, e.vel.z * 0.35);
+          e.spin.multiplyScalar(0.4);
+        }
+      } else if (e.kind === 'vapor') {
+        e.m.material.opacity = 0.32 * (1 - t);
+        e.m.scale.addScalar(dt * e.grow);
+        e.m.position.addScaledVector(e.vel, dt);
+        e.vel.multiplyScalar(0.96);
       } else if (e.kind === 'ring') {
         e.m.scale.setScalar(1 + t * e.radius * 2.2);
         e.m.material.opacity = 0.7 * (1 - t);
@@ -403,7 +449,7 @@ export class Effects {
 
       if (e.age >= e.life) {
         this.scene.remove(e.m);
-        if (e.m.material) e.m.material.dispose?.();
+        if (e.m.material && !e.m.material.userData.shared) e.m.material.dispose?.();
         this.fx.splice(i, 1);
       }
     }

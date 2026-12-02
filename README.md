@@ -24,6 +24,8 @@ This is an original, from-scratch fan project inspired by Ravenfield: the same b
 - **Two commanders, four squads each** — every army runs the same battle plan: squads get attack, defend or regroup orders, pick their own objectives, hold the line when a flag is threatened, and wait for stragglers so pushes arrive together
 - **Jets, carriers and submarines** — carrier air wings park four jets on the deck; walk aboard with F and a catapult shot throws you off the bow. Bot pilots fly strike sorties and air-to-air intercepts, cruisers and frigates work the naval guns, and submarines run submerged torpedo attacks. Bail out of a jet and a parachute opens
 - **Naval ports and ocean maps** — every stock map is ringed by open sea. Each team gets a working port with quays, piers, cranes, warehouses and fuel farms, and the carrier, cruiser, frigate and submarine spawn in that harbour
+- **Weapon stations** — every armed vehicle exposes selectable stations with their own ammo counts, shown as chips in the HUD with the active station highlighted
+- **Weapon feel** — first rounds climb hardest and the pattern drifts in a burst-learnable spray, casings eject and bounce, hot barrels wisp, tracers ride every third round, and recoil scales with stance, sprinting and aiming
 - **Vehicle weapon loads** — tanks carry a coaxial machine gun, jets have cannons plus six homing air-to-air missiles, helicopters fire rocket pods, submarines fire homing torpedoes, and warships mount main batteries, secondary guns, CIWS and AA
 - **Checkpoint vehicle spawns** — capturing a flag delivers a vehicle to that checkpoint for the capturing team: armour at bases, boats at coastal flags, jets at airfields
 - **Choose your spawn** — deploy from the front line or straight onto your carrier deck while the carrier is afloat
@@ -53,8 +55,8 @@ This is an original, from-scratch fan project inspired by Ravenfield: the same b
 | Left mouse | Fire |
 | Right mouse | Aim down sights |
 | R | Reload |
-| 1 / 2 / 3 | Primary / sidearm / gear |
-| Mouse wheel | Cycle slots |
+| 1 / 2 / 3 | Primary / sidearm / gear (in a vehicle: weapon stations) |
+| Mouse wheel | Cycle slots, or vehicle stations |
 | G | Throw selected gear |
 | V | Melee |
 | F | Enter or exit vehicle |
@@ -63,7 +65,7 @@ This is an original, from-scratch fan project inspired by Ravenfield: the same b
 | Tab | Scoreboard |
 | Esc | Pause |
 
-Swimming: hold Shift to sprint-swim, C to dive, Space to rise. In a vehicle the same mouse look applies, 1-3 switch weapons and F gets out. In a jet: W/S throttle, A/D roll, Space/Shift pitch, G bombs; F bails out with a parachute. If you die, the death screen has a Redeploy button.
+Swimming: hold Shift to sprint-swim, C to dive, Space to rise. In a vehicle the same mouse look applies, 1-3 or the wheel switch stations (tank cannon and coaxial MG, jet cannon, missiles and bombs, helicopter nose gun and rocket pods), right mouse pulls the second station, and F gets out. In a jet: W/S throttle, A/D roll, Space/Shift pitch, G bombs; F bails out with a parachute. If you die, the death screen has a Redeploy button.
 
 ## Running locally
 

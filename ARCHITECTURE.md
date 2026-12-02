@@ -147,5 +147,5 @@ Each flag carries `progress` from −100 (Raven) to +100 (Eagle). Contesting sol
 
 - New weapon: add an entry to `WEAPONS` in `src/game/weapons.js` and list it in `PRIMARY_CHOICES`, `SECONDARY_CHOICES` or `GEAR_CHOICES`.
 - New map: append a definition to `MAPS` in `src/world/maps.js` with terrain, palette, flora, lighting, `ocean`/`oceanDepth` and flags.
-- New vehicle: add a builder and handling branch in `src/game/vehicles.js`.
+- New vehicle: add a builder and handling branch in `src/game/vehicles.js`, plus its entries in `weaponSlots()`, `stationAmmo()` and `fireStation()` so the player can select and feed each gun.
 - New game mode: extend `Match` with a mode branch in `start()` and `update()`.

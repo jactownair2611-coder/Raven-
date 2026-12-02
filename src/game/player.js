@@ -221,10 +221,8 @@ export class Player {
     }
 
     if (this.inVehicle) {
-      // Slots stay usable while riding so the weapon is ready on exit.
-      for (let i = 0; i < 3; i++) if (input.wasPressed(`Digit${i + 1}`)) this.equip(i);
-      const wheelIn = input.mouse.wheel;
-      if (wheelIn) this.equip((this.slot + (wheelIn > 0 ? 1 : 2)) % 3);
+      // Number keys and the wheel belong to the vehicle's weapon stations
+      // while riding; the personal loadout is untouched underneath.
       if (input.wasPressed('KeyF')) this.game.toggleVehicle();
       this.updateVehicleInput(dt);
       return;
@@ -245,6 +243,7 @@ export class Player {
     const sprintWanted = input.down('ShiftLeft') && f > 0 && this.stance === 'stand' && !aiming;
     const canSprint = this.stamina > 12;
     const sprinting = sprintWanted && canSprint;
+    this.isSprint = sprinting;
 
     if (sprinting) this.stamina = Math.max(0, this.stamina - dt * 15);
     else this.stamina = Math.min(100, this.stamina + dt * (this.stamina < 12 ? 6 : 13));
@@ -479,6 +478,15 @@ export class Player {
     cam.getWorldDirection(forward);
     const muzzle = this.muzzleWorld();
 
+    // Spray pattern: the first rounds climb hard, then drift wanders side to
+    // side. It resets after a pause, so bursts beat one long trigger hold.
+    if (g.time - (this.lastFireAt ?? -9) > 0.34) this.shotIndex = 0;
+    this.lastFireAt = g.time;
+    const n = (this.shotIndex = (this.shotIndex || 0) + 1);
+    const climb = n <= 4 ? 1 : Math.max(0.42, 1 - (n - 4) * 0.055);
+    const drift = Math.sin(n * 0.9) * 0.55 + Math.sin(n * 0.33) * 0.45;
+
+    const tracerEvery = d.cat === 'dmr' || d.cat === 'pistol' ? 1 : 3;
     for (let p = 0; p < (d.pellets || 1); p++) {
       const dir = forward.clone();
       dir.x += rand(spread, -spread);
@@ -487,22 +495,33 @@ export class Player {
       dir.normalize();
       g.effects.bullet({
         pos: muzzle, dir, speed: d.velocity, damage: d.damage,
-        team: this.team, owner: this, tracer: p === 0,
+        team: this.team, owner: this, tracer: p === 0 && (n % tracerEvery === 1),
         weapon: d.id,
       });
     }
 
-    g.effects.muzzleFlash(muzzle, forward, d.cat === 'dmr' || d.cat === 'shotgun');
+    const big = d.cat === 'dmr' || d.cat === 'shotgun' || d.cat === 'lmg';
+    g.effects.muzzleFlash(muzzle, forward, big);
     g.audio.gunshot(d.sound, null);
     g.hud?.punch();
 
-    const recScale = this.ads ? 0.62 : 1;
-    this.pitch += d.recoilV * DEG * recScale;
-    this.yaw += rand(d.recoilH, -d.recoilH) * DEG * recScale;
-    this.kickRot.x += d.recoilV * 0.012;
-    this.kickRot.y += rand(d.recoilH, -d.recoilH) * 0.008;
-    this.viewKick.z += 0.02 + d.recoilV * 0.004;
-    this.bloom = Math.min(2, this.bloom + 0.22 + d.recoilV * 0.05);
+    // Brass out the ejection port, and a wisp off a hot barrel.
+    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+    const port = muzzle.clone().addScaledVector(forward, -(d.len || 0.8) * 0.42)
+      .addScaledVector(right, 0.06);
+    port.y += 0.02;
+    if (this.gunGroup.visible) g.effects.casing(port, right);
+    if (n % 7 === 0 && g.effects.barrelSmoke) g.effects.barrelSmoke(muzzle, forward);
+
+    const stanceMul = this.stance === 'prone' ? 0.5 : this.stance === 'crouch' ? 0.78 : 1;
+    const recScale = (this.ads ? 0.6 : 1) * stanceMul * (this.isSprint ? 1.3 : 1);
+    this.pitch += d.recoilV * DEG * climb * recScale;
+    this.yaw += d.recoilH * DEG * drift * recScale;
+    this.kickRot.x += d.recoilV * 0.014 * climb * recScale;
+    this.kickRot.y += d.recoilH * 0.01 * drift * recScale;
+    this.viewKick.z += (0.016 + d.recoilV * 0.005) * recScale;
+    this.viewKick.y += d.recoilV * 0.0025 * recScale * (this.ads ? 0.4 : 1);
+    this.bloom = Math.min(2, this.bloom + 0.2 + d.recoilV * 0.05);
 
     if (this.weapon.ammo === 0) this.startReload();
     g.hud?.refreshWeapon();

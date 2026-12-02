@@ -59,6 +59,13 @@ export class Vehicle {
     this.deckSlot = null;
     this.missiles = type === 'plane' ? 6 : 0;
     this.missileCd = 0;
+    // Player-selectable weapon stations. Bots still fire through fireMain and
+    // fireMG directly, so this only changes what a human trigger pulls.
+    this.vSlot = 0;
+    this.bombs = type === 'plane' ? 4 : 0;
+    this.rockets = type === 'heli' ? 14 : 0;
+    this.torpedoes = type === 'submarine' ? 4 : 0;
+    this.shells = type === 'tank' ? 21 : 0;
     this.subDepth = 0;
     this.mesh = new THREE.Group();
     this.mesh.rotation.order = 'YXZ';
@@ -502,7 +509,15 @@ export class Vehicle {
         } else {
           this.pos.y = damp(this.pos.y, ground, 8, dt);
         }
-      } else if (this.type !== 'heli') this.pos.y = damp(this.pos.y, gh, 8, dt);
+      } else if (this.type === 'heli') {
+        // An empty helicopter the crew bailed out of autorotates down.
+        this.speed = damp(this.speed, 0, 1.4, dt);
+        this.pos.x -= Math.sin(this.yaw) * this.speed * dt;
+        this.pos.z -= Math.cos(this.yaw) * this.speed * dt;
+        this.pos.y = damp(this.pos.y, gh + 1.0, 1.1, dt);
+        this.mesh.rotation.z = damp(this.mesh.rotation.z, 0.06, 2, dt);
+        if (this.pos.y < gh + 1.4) this.pos.y = gh + 1.0;
+      } else this.pos.y = damp(this.pos.y, gh, 8, dt);
       this.turretYaw = damp(this.turretYaw, 0, 1.5, dt);
       if (this.turret) this.turret.rotation.y = this.turretYaw;
       if (isShip(this.type)) this.updateAA(dt);
@@ -565,8 +580,21 @@ export class Vehicle {
 
     if (isPlayerCrew) {
       const input = g.input;
-      if (input.mouse.left && this.cd <= 0 && g.input.locked) this.fireMain();
-      if (input.mouse.right && this.mgCd <= 0 && g.input.locked) this.fireMG();
+      const slots = this.weaponSlots();
+      for (let i = 0; i < Math.min(3, slots.length); i++) {
+        if (input.wasPressed(`Digit${i + 1}`)) this.selectSlot(i);
+      }
+      const wheel = input.mouse.wheel;
+      if (wheel && slots.length > 1) {
+        this.selectSlot((this.vSlot + (wheel > 0 ? 1 : slots.length - 1)) % slots.length);
+      }
+      if (input.mouse.left && g.input.locked) this.fireSelected();
+      // Right mouse pulls the station in slot two, or the coax gun if that is
+      // the only other thing aboard.
+      if (input.mouse.right && g.input.locked) {
+        if (slots.length > 1) this.fireStation(1);
+        else this.fireMG();
+      }
       if (this.type === 'plane' && g.input.wasPressed('KeyG')) this.dropBomb();
     } else if (aim) {
       if (aim.fireMain && this.cd <= 0) this.fireMain(this.turretDir());
@@ -874,6 +902,11 @@ export class Vehicle {
 
   dropBomb() {
     if (this.bombCd > 0 || !this.alive) return;
+    if (this.type === 'plane' && this.bombs <= 0) {
+      if (this.driver === this.game.player) this.game.hud?.toast('No bombs left');
+      return;
+    }
+    if (this.type === 'plane') this.bombs--;
     const g = this.game;
     this.bombCd = 2.6;
     const owner = this.driver || this.gunner || g.player;
@@ -951,6 +984,12 @@ export class Vehicle {
 
   // Helicopter rocket pods: a pair of unguided rockets per trigger pull.
   fireRockets(dirArg) {
+    if (this.rockets <= 0) {
+      if (this.driver === this.game.player) this.game.hud?.toast('Rocket pods empty');
+      this.mgCd = 0.5;
+      return;
+    }
+    this.rockets = Math.max(0, this.rockets - 2);
     const g = this.game;
     this.mgCd = 0.42;
     const owner = this.driver || this.gunner || g.player;
@@ -1007,6 +1046,79 @@ export class Vehicle {
     return this.turret.localToWorld(out.set(0, 0.42, -0.68));
   }
 
+  // Weapon stations exposed to the driver, in slot order.
+  weaponSlots() {
+    switch (this.type) {
+      case 'tank':
+        return [{ key: 'cannon', label: '120 mm Cannon', short: 'CANNON' },
+          { key: 'mg', label: 'Coaxial MG', short: 'COAX' }];
+      case 'plane':
+        return [{ key: 'gun', label: '20 mm Cannon', short: 'CANNON' },
+          { key: 'missile', label: 'Air-to-Air Missile', short: 'AAM' },
+          { key: 'bomb', label: 'Bomb', short: 'BOMB' }];
+      case 'heli':
+        return [{ key: 'gun', label: 'Nose Cannon', short: 'CANNON' },
+          { key: 'rocket', label: 'Rocket Pods', short: 'ROCKETS' }];
+      case 'submarine':
+        return [{ key: 'torpedo', label: 'Torpedo Tubes', short: 'TORPEDO' },
+          { key: 'mg', label: 'Deck Gun', short: 'DECK GUN' }];
+      case 'carrier':
+        return [{ key: 'ciws', label: 'CIWS', short: 'CIWS' }];
+      default:
+        if (isShip(this.type)) {
+          return [{ key: 'main', label: 'Main Battery', short: 'MAIN' },
+            { key: 'aa', label: 'Secondary Battery', short: 'SECONDARY' }];
+        }
+        return [{ key: 'mg', label: 'Machine Gun', short: 'MG' }];
+    }
+  }
+
+  stationAmmo(slot = this.vSlot) {
+    const st = this.weaponSlots()[slot];
+    if (!st) return Infinity;
+    switch (st.key) {
+      case 'missile': return this.missiles;
+      case 'bomb': return this.bombs;
+      case 'rocket': return this.rockets;
+      case 'torpedo': return this.torpedoes;
+      case 'cannon': return this.shells;
+      default: return Infinity;
+    }
+  }
+
+  selectSlot(i) {
+    const slots = this.weaponSlots();
+    if (!slots.length) return;
+    const next = clamp(i, 0, slots.length - 1);
+    if (next === this.vSlot) return;
+    this.vSlot = next;
+    if (this.driver === this.game.player) {
+      this.game.hud?.toast(slots[next].label);
+      this.game.audio.click();
+    }
+  }
+
+  fireStation(slot, dirArg) {
+    const st = this.weaponSlots()[slot];
+    if (!st) return;
+    if (st.key === 'missile') { this.fireMissile(dirArg); return; }
+    if (st.key === 'bomb') { this.dropBomb(); return; }
+    if (st.key === 'rocket') { this.fireRockets(dirArg); return; }
+    if (st.key === 'mg' && this.type !== 'tank' && this.type !== 'submarine') { this.fireMG(dirArg); return; }
+    this.fireMain(dirArg);
+  }
+
+  // What the mouse trigger does for the driver's selected station.
+  fireSelected(dirArg) {
+    const st = this.weaponSlots()[this.vSlot];
+    if (!st) return;
+    if (st.key === 'missile') { this.fireMissile(dirArg); return; }
+    if (st.key === 'bomb') { this.dropBomb(); return; }
+    if (st.key === 'rocket') { this.fireRockets(dirArg); return; }
+    if (st.key === 'mg' && this.type !== 'tank' && this.type !== 'submarine') { this.fireMG(dirArg); return; }
+    this.fireMain(dirArg);
+  }
+
   fireMain(dirArg) {
     const g = this.game;
     const owner = this.gunner || this.driver || g.player;
@@ -1039,6 +1151,12 @@ export class Vehicle {
       return;
     }
     if (this.type === 'submarine') {
+      if (this.torpedoes <= 0) {
+        this.cd = 1.5;
+        if (playerFiring) { g.audio.click(); g.hud?.toast('Tubes empty'); }
+        return;
+      }
+      this.torpedoes--;
       this.cd = playerFiring ? 8 : rand(13, 9);
       this.torpSide = -(this.torpSide || 1);
       const d = dir.clone();
@@ -1069,6 +1187,12 @@ export class Vehicle {
       return;
     }
     if (this.type === 'tank') {
+      if (this.shells <= 0) {
+        this.cd = 1.2;
+        if (playerFiring) { g.audio.click(); g.hud?.toast('Rack empty'); }
+        return;
+      }
+      this.shells--;
       this.cd = playerFiring ? 3.4 : rand(4.6, 3.2);
       g.effects.bullet({
         pos: muzzle, dir, speed: 320, damage: 0, team: this.team, owner,
@@ -1166,6 +1290,12 @@ export class Vehicle {
   respawnVehicle() {
     this.alive = true;
     this.hp = this.maxHp;
+    this.vSlot = 0;
+    this.missiles = this.type === 'plane' ? 6 : 0;
+    this.bombs = this.type === 'plane' ? 4 : 0;
+    this.rockets = this.type === 'heli' ? 14 : 0;
+    this.torpedoes = this.type === 'submarine' ? 4 : 0;
+    this.shells = this.type === 'tank' ? 21 : 0;
     this.mesh.visible = true;
     this.speed = 0;
     this.vy = 0;

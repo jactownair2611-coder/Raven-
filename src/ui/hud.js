@@ -278,14 +278,32 @@ export class HUD {
       if (a.t <= 0) { a.el.remove(); this.dmgArrows.splice(i, 1); }
     }
 
-    // Weapon state.
-    const curName = p.weapon?.def?.name;
-    if (curName !== this.lastWeaponName) { this.lastWeaponName = curName; this.refreshWeapon(); }
-    if (p.def && !p.def.gear) {
-      this.el.ammoCur.textContent = p.weapon.ammo;
-      this.el.ammoRes.textContent = `/ ${p.weapon.reserve}`;
-      this.el.ammoCur.classList.toggle('empty', p.weapon.ammo === 0);
-      this.el.firemode.textContent = p.reloadT > 0 ? 'Reloading…' : (p.def.auto ? 'Auto' : 'Semi');
+    // Weapon state: vehicle stations replace the personal loadout on screen.
+    if (p.inVehicle && p.inVehicle.weaponSlots) {
+      const v = p.inVehicle;
+      const stations = v.weaponSlots();
+      const st = stations[v.vSlot] || stations[0];
+      const count = v.stationAmmo();
+      this.el.wname.textContent = st ? st.label : 'Vehicle';
+      this.el.ammoCur.textContent = Number.isFinite(count) ? count : '∞';
+      this.el.ammoCur.classList.toggle('empty', Number.isFinite(count) && count === 0);
+      this.el.ammoRes.textContent = '';
+      this.el.firemode.textContent = stations.length > 1 ? `Station ${v.vSlot + 1}/${stations.length}` : 'Fixed';
+      if (stations !== this.lastStations || v.vSlot !== this.lastStationSlot) {
+        this.lastStations = stations;
+        this.lastStationSlot = v.vSlot;
+        this.el.slots.innerHTML = stations.map((x, i) =>
+          `<div class="slot ${i === v.vSlot ? 'active' : ''}"><span class="key">${i + 1}</span>${x.short}</div>`).join('');
+      }
+    } else {
+      const curName = p.weapon?.def?.name;
+      if (curName !== this.lastWeaponName) { this.lastWeaponName = curName; this.refreshWeapon(); }
+      if (p.def && !p.def.gear) {
+        this.el.ammoCur.textContent = p.weapon.ammo;
+        this.el.ammoRes.textContent = `/ ${p.weapon.reserve}`;
+        this.el.ammoCur.classList.toggle('empty', p.weapon.ammo === 0);
+        this.el.firemode.textContent = p.reloadT > 0 ? 'Reloading…' : (p.def.auto ? 'Auto' : 'Semi');
+      }
     }
 
     // Tickets.

@@ -694,13 +694,7 @@ export class Bot {
     const want = Math.atan2(-dx, -dz);
     const err = shortestAngle(v.yaw, want);
 
-    if (v.type === 'heli') {
-      const cruise = t.height(v.pos.x, v.pos.z) + 18;
-      ctl.steer = clamp(err * 1.6, -1, 1);
-      ctl.throttle = d > 45 ? 0.85 : 0.25;
-      ctl.lift = clamp((cruise - v.pos.y) * 0.16, -1, 1);
-      return ctl;
-    }
+    if (v.type === 'heli') return this.heliDrive(v, dt, ctl);
 
     if (Math.abs(err) > 0.55) { ctl.steer = clamp(err * 2.2, -1, 1); ctl.throttle = d > 25 ? 0.4 : 0; }
     else { ctl.steer = clamp(err * 1.8, -1, 1); ctl.throttle = d > 18 ? 1 : 0; }
@@ -750,6 +744,83 @@ export class Bot {
 
   // Fighter-bomber pilot: cruise above the battlefield, roll onto the target,
   // strafe with the cannon and drop when it is under the nose.
+  // Helicopter gunship: run in on a target, orbit at rocket range, and when
+  // the objective is reached set down instead of circling the flag forever.
+  heliDrive(v, dt, ctl) {
+    const g = this.game, t = g.terrain;
+    const dry = (x, z) => Math.max(t.height(x, z), t.waterY > -30 ? t.waterY : -100);
+    const goal = this.goal || g.match?.objectiveFor(this);
+
+    if (this.target && this.target.pos) {
+      const tx = this.target.pos.x, tz = this.target.pos.z;
+      const d = Math.hypot(tx - v.pos.x, tz - v.pos.z);
+      const bearing = Math.atan2(-(tx - v.pos.x), -(tz - v.pos.z));
+      const errT = shortestAngle(v.yaw, bearing);
+      if (d > 150) { ctl.steer = clamp(errT * 1.4, -1, 1); ctl.throttle = 0.85; }
+      else if (d < 95) {
+        // Too close: peel off and come round again rather than hovering on it.
+        ctl.steer = clamp(errT * 1.2 + (errT >= 0 ? 0.9 : -0.9), -1, 1);
+        ctl.throttle = 0.6;
+      } else { ctl.steer = clamp(errT * 0.9, -1, 1); ctl.throttle = 0.35; }
+      ctl.lift = clamp((dry(tx, tz) + 32 - v.pos.y) * 0.09, -0.8, 0.8);
+      this.heliT = 0;
+      return ctl;
+    }
+    if (!goal) {
+      ctl.throttle = 0.2;
+      ctl.lift = clamp((dry(v.pos.x, v.pos.z) + 24 - v.pos.y) * 0.1, -1, 1);
+      return ctl;
+    }
+
+    const dx = goal.x - v.pos.x, dz = goal.z - v.pos.z;
+    const d = Math.hypot(dx, dz);
+    const err = shortestAngle(v.yaw, Math.atan2(-dx, -dz));
+
+    // Arrived: slow down over the spot, then set down and dismount.
+    if (d < 90 || this.heliState === 'land') {
+      this.heliState = 'land';
+      this.heliT = (this.heliT || 0) + dt;
+      const plat = g.platformY ? g.platformY(v.pos.x, v.pos.z) : -Infinity;
+      const gy = Math.max(t.height(v.pos.x, v.pos.z), plat);
+      const overWater = gy < t.waterY + 1.0;
+      if (overWater) {
+        // No ditching: hold height over the sea and run for the nearest shore.
+        const land = this.dryGroundNear(v.pos.x, v.pos.z, 160);
+        if (land) {
+          const bx = land.x - v.pos.x, bz = land.z - v.pos.z;
+          const berr = shortestAngle(v.yaw, Math.atan2(-bx, -bz));
+          ctl.steer = clamp(berr * 1.4, -1, 1);
+          ctl.throttle = 0.6;
+          ctl.lift = clamp((t.waterY + 20 - v.pos.y) * 0.14, -0.5, 0.8);
+        } else {
+          ctl.steer = 0;
+          ctl.throttle = 0.15;
+          ctl.lift = clamp((t.waterY + 24 - v.pos.y) * 0.12, -0.4, 0.7);
+        }
+        this.heliT = 0;
+        return ctl;
+      }
+      ctl.steer = d > 12 ? clamp(err * 1.1, -1, 1) : 0;
+      ctl.throttle = d > 14 ? clamp(d / 140, 0.05, 0.22) : 0;
+      ctl.lift = clamp(((gy + 2.0) - v.pos.y) * 0.22, -0.85, 0.4);
+      const down = v.pos.y - gy < 2.3 && Math.abs(v.speed) < 7;
+      if ((down && this.heliT > 1.4) || this.heliT > 22) {
+        this.heliState = 'transit';
+        this.heliT = 0;
+        this.leaveVehicle();
+      }
+      return ctl;
+    }
+
+    ctl.steer = clamp(err * 1.5 - v.roll * 0.6, -1, 1);
+    ctl.throttle = 0.85;
+    ctl.lift = clamp((dry(v.pos.x, v.pos.z) + 26 - v.pos.y) * 0.12, -0.7, 0.9);
+    // Climb early over a ridge or a treeline in the flight path.
+    const ax = v.pos.x - Math.sin(v.yaw) * 70, az = v.pos.z - Math.cos(v.yaw) * 70;
+    if (t.height(ax, az) + 16 > v.pos.y) ctl.lift = 0.9;
+    return ctl;
+  }
+
   planeDrive(v, dt, ctl) {
     const g = this.game;
     const t = g.terrain;
@@ -857,6 +928,19 @@ export class Bot {
         const ang = (a / 8) * Math.PI * 2;
         const x = goal.x + Math.cos(ang) * r, z = goal.z + Math.sin(ang) * r;
         if (t.height(x, z) < t.waterY - 1.6) return { x, z };
+      }
+    }
+    return null;
+  }
+
+  // Nearest spot of dry ground, used so a helicopter never sets down at sea.
+  dryGroundNear(x, z, maxR = 140) {
+    const t = this.game.terrain;
+    for (let r = 0; r <= maxR; r += 8) {
+      for (let a = 0; a < 12; a++) {
+        const ang = (a / 12) * Math.PI * 2;
+        const px = x + Math.cos(ang) * r, pz = z + Math.sin(ang) * r;
+        if (t.height(px, pz) > t.waterY + 1.2) return { x: px, z: pz };
       }
     }
     return null;
